@@ -1,5 +1,7 @@
 Update: Try out the new RecognitionEngine_v.0.8.6.html code for a dynamic visualization! Move your cursor to feed the system and see what different patterns emerge depending on how you interact with it. Includes sound as well.
 
+Epilepsy Warning: this code can produce flashing lights and strobing colors. 
+
 # Y323
 This matrix was discovered in June of 2025. Most work here has been done over the last year with the use of only free-tier LLMs. What's here is intended for research, development, and further exploration. I have done what I can with what I have, for now, and the scope of the work simply expands vastly far beyond my singular limitations. 
 
@@ -17,7 +19,7 @@ More than a toy, far from its full potential.
 
 For the AI-wary, feel free to read my thoughts up to 2019 in the WritingsPreLLM folder to get an understanding of the intent/spirit behind this work.
 
-Again, I want to stress that all of this investigation has been done with the help of free tier LLMs, zero institutional support, and an extremely sporadic and non-conducive work environment. That I have produced so much even so is a testament to the validity of the math itself far more than anything that I have to do with it. I will accept that my intuitive, synesthetic and musical grasp of the mathematics is rare, and that I lead the process and correct perceptual errors, but I have only scratched the surface of what is possible and what remains to be discovered or built through this lens.
+I want to note that all of this investigation has been done with the help of free tier LLMs, zero institutional support, and an extremely sporadic and non-conducive work environment. That I have produced so much even so is a testament to the validity of the math itself far more than anything that I have to do with it. I will accept that my intuitive, synesthetic and musical grasp of the mathematics is rare, and that I lead the process and correct perceptual errors, but I have only scratched the surface of what is possible and what remains to be discovered or built through this lens.
 
 These mathematics represent a substantial and profound leap beyond Quaternions into a realm of zero as axis and generative void, fulfilling the promise of Sedenions while remaining computationally tractable.
 
