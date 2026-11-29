@@ -7,9 +7,9 @@ This matrix was discovered in June of 2025. What's here is intended for research
 
 Y323 and its extended mathematical territory constitutes a lot of things, but here it is presented as a geometric, Lean-verified, dynamical systems approach to machine learning and data modeling. It can be viewed from many perspectives.
 
-Among other things, this discrete algebraic skeleton shows that the neutrinos have an inverted hierarchy with a single massless neutrino. Future real-world observations and experiments will support this derivation, though the current broad sentiment is that neutrinos have a normal hierarchy, and it's doubtful anyone currently is considering a neutrino with exactly zero mass.
+Among other things, this discrete algebraic skeleton shows that the neutrinos have an inverted hierarchy with a single massless neutrino. Based on near-future physical measurements, we'll see soon enough whether this prediction holds. Studying the full picture the math presents leaves little doubt, and the Lean code in the other repository is a good place to start.  
 
-Beyond abstraction, the central, overarching practical project would be the Crystal Atlas program and the Asimyth game proposal detailed within it. 
+Beyond abstraction or analogies, the central, overarching aim would be the Crystal Atlas project and the Asimyth game proposal detailed within it. 
 
 Resources included for now are the original mythopoetic mathematical synthesis and creative mythological explorations inspired by them, an attempt at world simulation with EigenWorld (leading to discovering the matrix produces the Standard Model to within 2% with nothing extra or added), a language modeling attempt in FanoPet that I consider successful only in that it faithfully demonstrates the a2 invariance the pure math describes, and the most recent addition of the Recognition Engine html, which serves as an interactive demo. Most recently I have uploaded a partial visualization to serve as a direct experience of some of the math's dynamics.
 
