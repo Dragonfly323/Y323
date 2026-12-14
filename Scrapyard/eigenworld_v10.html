@@ -1,0 +1,1474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Eigenspectral World — matrix-native</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; background:#050a14; color:#91afd2; overflow:hidden;
+    font-family: ui-monospace, Menlo, Consolas, monospace; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #cv { position:absolute; left:0; top:0; width:100%; height:100%; display:block; }
+  #bar { position:absolute; left:0; right:0; bottom:0; height:88px; display:flex; flex-direction:column; gap:4px; padding:5px 0; background:rgba(5,10,20,.88); border-top:1px solid #16283f; z-index:5; }
+  #bar .row { flex:1; display:flex; gap:6px; padding:0 6px; overflow-x:auto; }
+  #bar button { flex:0 0 auto; white-space:nowrap; min-width:54px; padding:0 10px; border:1px solid #27425f; background:#0b1626;
+    color:#9fc0e6; border-radius:8px; font:inherit; font-size:12px; }
+  #worlds { position:absolute; left:8px; right:8px; top:8px; bottom:96px; z-index:6; overflow-y:auto; padding:12px;
+    background:rgba(5,10,24,.95); border:1px solid #27425f; border-radius:10px; font-size:12px; touch-action:pan-y; }
+  #worlds[hidden] { display:none; }
+  #worlds button { padding:8px 10px; border:1px solid #27425f; background:#0b1626; color:#9fc0e6; border-radius:8px; font:inherit; }
+  #worlds input[type=text] { width:100%; margin:10px 0; padding:9px; border:1px solid #27425f; background:#050a14; color:#e3f0ff; border-radius:8px; font:inherit; font-size:16px; user-select:text; -webkit-user-select:text; }
+  #worlds .head { display:flex; justify-content:space-between; align-items:center; }
+  #worlds .acts { display:flex; gap:6px; flex-wrap:wrap; }
+  #wMsg { min-height:18px; margin:8px 0; color:#ffd08e; }
+  .item { display:flex; gap:6px; align-items:center; padding:8px 0; border-top:1px solid #16283f; }
+  .item span { flex:1; overflow-wrap:anywhere; }
+  .item small { display:block; color:#6f8fb8; }
+  #bar button.on { background:#16365a; border-color:#4a86c4; color:#e3f0ff; }
+  #bar button:active { background:#1d4676; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="worlds" hidden>
+  <div class="head">worlds <button id="wClose">close</button></div>
+  <input id="wName" type="text" maxlength="40" placeholder="name this world" autocomplete="off">
+  <div class="acts"><button id="wSave">save in browser</button><button id="wExport">export file</button><button id="wImport">import file</button></div>
+  <input id="wFile" type="file" accept=".json,application/json" hidden>
+  <div id="wMsg"></div>
+  <div id="wList"></div>
+</div>
+<div id="bar">
+  <div class="row">
+  <button id="bPause">⏸ pause</button>
+  <button id="bSpeed">speed 1/s</button>
+  <button id="bView">view: world</button>
+  <button id="bLens">lens: bloch</button>
+  <button id="bStone">● stone</button>
+  <button id="bSand">● sand</button>
+  <button id="bWater">● water</button>
+  <button id="bAir">● air</button>
+  <button id="bWSpin">water spin</button>
+  <button id="bWeb">web</button>
+  <button id="bGlyph">fano</button>
+  <button id="bPanel">panels</button>
+  <button id="bWire">wireframe</button>
+  <button id="bPoles">poles</button>
+  <button id="bSpin">spin</button>
+  <button id="bWorlds">worlds</button>
+  <button id="bInfo">readout</button>
+  <button id="bDraw">draw: gpu</button>
+  <button id="bReset">reset</button>
+  <button id="bHelp">?</button>
+  </div>
+  <div class="row">
+  <button id="bTable">table: faithful</button>
+  <button id="bCouple">hop: octo</button>
+  <button id="bAlt">home: altitude</button>
+  <button id="bPair">bilinear</button>
+  <button id="bCap">cap: 1.0</button>
+  <button id="bHopOn">carry: transient</button>
+  <button id="bFeed">M→N feed</button>
+  <button id="bDouble">Y×1</button>
+  <button id="bTide">tide</button>
+  <button id="bSky">sky: drained</button>
+  <button id="bSize">sea ×1</button>
+  <button id="bReach">reach 3σ</button>
+  <button id="bKernel">kernel: simd</button>
+  <button id="bThread">2 threads</button>
+  </div>
+</div>
+
+<script id="sim">
+/* ==========================================================================
+   EIGENSPECTRAL WORLD — matrix-native engine (v10)
+   Each cell carries a COMPLEX 7-vector ψ. Y₃₂₃ (complex, exact) acts once per tick: ψ ← Yψ.
+   Cells talk through the octonion algebra the matrix lives in: cross products and Fano-unit hops.
+   Nothing is reset, projected or renormalised: the nilpotent block dies because Y³|N = 0, the spirals decay at √3/2,
+   and the λ = +1 (stone) and λ = −1 (water) eigenmodes are all that remain. Material = which eigenmode a cell holds.
+   Section 1 (SIM) is DOM-free so it can be loaded headless for testing.
+   ========================================================================== */
+
+/* == SIM == */
+const SQ = Math.SQRT1_2, S3H = Math.sqrt(3) / 2;
+
+/* Y₃₂₃ as [row, col, re, im]; index order (τ, a1, a2, b1, b2, x, η). Exactly the operator in the papers.
+   This is the COMPLEX operator, applied to a COMPLEX state. Nothing is projected to real, renormalised,
+   or reset: Y³|N = 0 (the transient dies by itself), |λ| = √3/2 modes decay by themselves, and only the
+   two λ = ±1 modes (stone = +1, water = −1) survive. */
+const Y_ENTRIES = [
+  [0,1, 0,-1], [0,5,-SQ, SQ], [1,0, 0, 1],
+  [2,3, 1, 0], [3,2,-1, 0], [3,4, SQ, 0], [4,3, SQ, 0], [4,6, 0,-S3H],
+  [5,0, SQ, SQ], [6,4, 0, S3H]
+];
+const MATERIAL_NAMES = ['stone', 'sand', 'water', 'air'];
+
+/* ── configuration of which pieces are native vs. hand-written (flags exist so each can be ablated) ───── */
+const CFG = { double: false,     /* true: Y² per tick. false: one Y per tick */
+              shim: 'cross',     /* 'cross' | 'none' : octonion cross product between lattice neighbours */
+              hop: 'octo',       /* 'octo' | 'none'  : hop along Fano units */
+              hopOn: 'transient',/* which spectral part of a neighbour the hop carries; every one is a polynomial in Y:
+                                    'transient' (I−P) · 'spiral' (Q) · 'nil' (N) · 'eternal' (P) · 'all' (I) */
+              table: 'faithful', /* 'faithful' : paper-10 triples; a₂×(b₂,b₁,η) = (a₁,x,τ) carries M back into N.  'lively' : sweep winner.  'graded' : (τ,a1,x) is a quaternion line, so the algebra respects Y's two blocks */
+              pairing: 'bilinear',/* 'bilinear' ψᵢ×ψⱼ  |  'conj' ψᵢ×ψ̄ⱼ */
+              home: 'altitude',  /* 'altitude' : height picks each ground cell's stone↔water point (v5)
+                                    'self'     : only the eternal amplitude √M is held at 1; the material ratio is left to the dynamics
+                                    'none'     : nothing is supplied; the world drains */
+              tide: true,
+              sky: 'drained',    /* 'drained' (v5: eternal content pulled to 0) | 'free' (sky is left to Y and the couplings) */
+              size: 1,           /* sea radius multiplier, applied at reset */
+              feed: true,        /* false: the lattice couplings may not write into (τ,a₁,x): cuts the M→N return path */
+              cap: 1.0 };        /* |ψ| ≤ cap. Load-bearing: without a cap the state diverges */
+const CAPS = [1.0, 1.01, 1.02, 1.2, 1.5, 2.0];
+CFG.simd = true;           /* pair loop: WebAssembly SIMD kernel (false: the JavaScript loop; same arithmetic) */
+CFG.reach = 3;             /* coherence-averaging radius in σ. 3 is faithful; smaller is faster and CHANGES the physics. Applied at reset */
+const REACHES = [3, 2, 1.5, 0.66];   /* 0.66σ reaches exactly the lattice bonds: far fewer pairs, a different world */
+const LAMBDA_X = 0.2, LAMBDA_H = 0.14;
+/* Two octonion tables (quaternion triples). Both obey |x×y|² = |x|²|y|² − (x·y)². */
+const TABLES = {
+  faithful: [[4,5,0],[5,6,1],[0,1,3],[1,2,4],[2,3,5],[3,4,6],[6,0,2]],
+  graded: [[0,1,5],[0,6,2],[0,3,4],[1,2,4],[1,3,6],[2,3,5],[4,5,6]],
+  lively: [[0, 1, 3], [0, 2, 4], [0, 5, 6], [1, 2, 5], [1, 6, 4], [2, 3, 6], [3, 5, 4]]          /* the most persistently moving of all 480 tables in a 400-tick sweep */
+};
+const FANO = TABLES.faithful.map(t => t.slice());              /* live copy: the renderer reads this too */
+const CT = new Float64Array(343);
+const HEX_UNITS = [3, 4, 6];                              /* (b₁,b₂,η) carry the 3 hex axes; τ carries vertical */
+const HOP_UNITS = [0, 3, 4, 6];
+const NIL_UNITS = [0, 1, 5];                            /* (τ,a₁,x): Y's nilpotent block */
+
+/* ── Derived constants (papers 5, 13, 17, Lean core) ───────────────────── */
+const OMEGA = SQ, SPIRAL = S3H;
+const BETA = 1 - SPIRAL;               /* 0.134  genesis-restore rate = 1 − |spiral eigenvalue|  (paper 17: matches the 4.82-step half-life) */
+const T_DIFF = BETA;                   /* diffusion mixing per breath, same timescale */
+const COH_THRESHOLD = 1 / 16;          /* paper 17: geometric mean of intra (1) and cross-material (1/256..1/64) coherence */
+const LOC_SIGMA = 1.6;                 /* paper 17: Y²τ=0 → 2 steps × hex spacing 0.8 */
+const KERNEL_CUTOFF = 3.0;             /* in σ */
+const M_EDGE = 1 / 3;                  /* sand = |m| ≤ 1/3 : equal-width thirds of the stone↔water axis (sand is the midpoint) */
+const TIDE_PERIOD = 395, TIDE_AMP = 0.20;     /* paper 2: living-Y beat period */
+/* display τ: attractor τ levels from paper 5 (water .290, sand .513, stone .754) → linear in m */
+const TAU_C = 0.522, TAU_K = 0.232, TAU_AIR = 0.05;
+const TAU_STONE = TAU_C + TAU_K * M_EDGE, TAU_SAND = TAU_C - TAU_K * M_EDGE, TAU_WATER = 0.29;  /* boundaries (strip) / water level */
+const SCALE_Z = 5.0, SCALE_XY = 4.0, ALPHA_Y = 0.02;
+const PSI_TARGET = [0.12, 0.22, 0.66, 0.00], PSI_SOLID_CENTRE = 0.34, PSI_SOLID_WIDTH = 0.15;
+const PSI_F_SCALE = 10.0, PSI_WINDOW = 20, PSI_CONVERGE_THR = 2e-4;
+
+/* ── random ─────────────────────────────────────────────────────────────── */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function makeNormal(rng) {
+  let spare = null;
+  return function () {
+    if (spare !== null) { const s = spare; spare = null; return s; }
+    let u = 0; while (u === 0) u = rng();
+    const v = rng(), m = Math.sqrt(-2 * Math.log(u));
+    spare = m * Math.sin(2 * Math.PI * v);
+    return m * Math.cos(2 * Math.PI * v);
+  };
+}
+
+/* ── the operator and its two eternal modes ─────────────────────────────── */
+const YR = new Float64Array(49), YI = new Float64Array(49);
+for (const [r, c, re, im] of Y_ENTRIES) { YR[r*7+c] = re; YI[r*7+c] = im; }
+/* Y² (one full breath = the original's double step), computed from Y by multiplication */
+const Y2R = new Float64Array(49), Y2I = new Float64Array(49);
+for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) { let a = 0, b = 0;
+  for (let k = 0; k < 7; k++) { a += YR[i*7+k]*YR[k*7+j] - YI[i*7+k]*YI[k*7+j]; b += YR[i*7+k]*YI[k*7+j] + YI[i*7+k]*YR[k*7+j]; }
+  Y2R[i*7+j] = a; Y2I[i*7+j] = b; }
+/* right eigenvectors (Y e = ±e) and the dual (left) eigenvectors, l·e = 1. Index (τ,a1,a2,b1,b2,x,η). */
+const R6 = Math.sqrt(6) / 4;
+const E_ST = { re: [0,0,.25, .25,SQ,0,0], im: [0,0,0,0,0,0, R6] };      /* λ = +1  STONE */
+const E_WA = { re: [0,0,.25,-.25,SQ,0,0], im: [0,0,0,0,0,0,-R6] };      /* λ = −1  WATER */
+
+
+/* ── the matrix as a primitive: every linear operator used below is COMPILED from Y ──────
+   mat(): complex 7×7 products.  compile(): a matrix → straight-line code containing only its nonzero entries. */
+function mat(AR, AI, BR, BI) {
+  const R = new Float64Array(49), I = new Float64Array(49);
+  for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) { let a = 0, b = 0;
+    for (let k = 0; k < 7; k++) { a += AR[i*7+k]*BR[k*7+j] - AI[i*7+k]*BI[k*7+j]; b += AR[i*7+k]*BI[k*7+j] + AI[i*7+k]*BR[k*7+j]; }
+    R[i*7+j] = a; I[i*7+j] = b; }
+  return [R, I];
+}
+const lin = (...terms) => { const R = new Float64Array(49), I = new Float64Array(49);
+  for (const [c, M] of terms) for (let k = 0; k < 49; k++) { R[k] += c*M[0][k]; I[k] += c*M[1][k]; }
+  return [R, I]; };
+const ONE = [Float64Array.from({ length: 49 }, (_, k) => k % 8 === 0 ? 1 : 0), new Float64Array(49)];
+const Y1 = [YR, YI], Y2 = [Y2R, Y2I], Y3 = mat(...Y2, ...Y1), Y4 = mat(...Y2, ...Y2), Y6 = mat(...Y4, ...Y2);
+/* minimal polynomial x³(x²−1)(x²+¾) ⇒ exact spectral projectors, no eigen-solver and no typed eigenvectors */
+const PROJ_P = lin([4/7, Y6], [3/7, Y4]);                       /* eternal λ=±1 */
+const PROJ_Q = lin([64/63, Y4], [-64/63, Y6]);                  /* spiral  λ=±i√3/2 */
+const PROJ_N = lin([1, ONE], [-1, PROJ_P], [-1, PROJ_Q]);       /* nilpotent: the exact vacuum sector (Y³N = 0) */
+const PROJ_T = lin([1, ONE], [-1, PROJ_P]);                     /* transient = spiral + nilpotent */
+const P_PLUS  = mat(...lin([4/14, Y3], [3/14, Y1]), ...lin([1, Y1], [1, ONE]));      /* Y(4Y²+3)(Y+1)/14 … */
+const P_STONE = mat(...Y2, ...P_PLUS);                                              /* … × Y²  → stone */
+const P_WATER = lin([1, PROJ_P], [-1, P_STONE]);
+
+function compile(M) {
+  const L = [];
+  for (let r = 0; r < 7; r++) { const re = [], im = [];
+    for (let k = 0; k < 7; k++) { const a = M[0][r*7+k], b = M[1][r*7+k];
+      if (Math.abs(a) > 1e-12) { re.push(`(${a})*x[o+${k}]`); im.push(`(${a})*y[o+${k}]`); }
+      if (Math.abs(b) > 1e-12) { re.push(`(${-b})*y[o+${k}]`); im.push(`(${b})*x[o+${k}]`); } }
+    L.push(`X[p+${r}]=${re.join('+') || 0};Z[p+${r}]=${im.join('+') || 0};`);
+  }
+  return new Function('x', 'y', 'o', 'X', 'Z', 'p', L.join('\n'));   /* input (x,y) at o → output (X,Z) at p; no aliasing */
+}
+const applyY = compile(Y1), applyY2 = compile(Y2);
+const HOP_SOURCE = { transient: compile(PROJ_T), spiral: compile(PROJ_Q), nil: compile(PROJ_N), eternal: compile(PROJ_P), all: compile(ONE) };
+
+/* octonion product compiled from the chosen table: 42 terms instead of a 343-entry search */
+let crossInto = null, HOPS = null, hopInto = null, tableName = '';
+function useTable(name) {
+  tableName = name; CT.fill(0);
+  TABLES[name].forEach((t, i) => { FANO[i] = t.slice(); });
+  for (const [p, q, r] of FANO) for (const [a, b, c] of [[p,q,r],[q,r,p],[r,p,q]]) { CT[(a*7+b)*7+c] = 1; CT[(b*7+a)*7+c] = -1; }
+  const re = [], im = [];
+  for (let c = 0; c < 7; c++) { const R = [], I = [];
+    for (let a = 0; a < 7; a++) for (let b = 0; b < 7; b++) { const t = CT[(a*7+b)*7+c]; if (!t) continue; const g = t > 0 ? '+' : '-';
+      R.push(`${g}(x[o+${a}]*u[q+${b}]-y[o+${a}]*v[q+${b}])`); I.push(`${g}(x[o+${a}]*v[q+${b}]+y[o+${a}]*u[q+${b}])`); }
+    re.push(`X[p+${c}]=${R.join('')};`); im.push(`Z[p+${c}]=${I.join('')};`); }
+  crossInto = new Function('x', 'y', 'o', 'u', 'v', 'q', 'X', 'Z', 'p', re.concat(im).join('\n'));
+  HOPS = HOP_UNITS.map(u => { const src = [], sg = [];            /* e_u × v is a signed permutation */
+    for (let c = 0; c < 7; c++) { let s = -1, g = 0; for (let a = 0; a < 7; a++) if (CT[(u*7+a)*7+c]) { s = a; g = CT[(u*7+a)*7+c]; } src.push(s); sg.push(g); }
+    return { src, sg }; });
+  const code = [];                                               /* all four permutations as one straight-line function */
+  for (let c = 0; c < 7; c++) { const R = ['0'], I = ['0'];
+    HOPS.forEach(({ src, sg }, d) => { if (src[c] >= 0) { const g = sg[c] > 0 ? '+' : '-'; R.push(`${g}hr[h+${d*7+src[c]}]`); I.push(`${g}hi[h+${d*7+src[c]}]`); } });
+    code.push(`X[${c}]=${R.join('')};Z[${c}]=${I.join('')};`); }
+  hopInto = new Function('hr', 'hi', 'h', 'X', 'Z', code.join('\n'));
+}
+useTable('faithful');
+
+/* ── static neighbour lists. Coherence is symmetric, so each pair is stored (and computed) once ── */
+function buildNeighbors(P, kind, n) {
+  const R = CFG.reach * LOC_SIGMA, R2 = R * R, inv = 1 / (2 * LOC_SIGMA * LOC_SIGMA);
+  const PI = [], PJ = [], PW = [], LI = [], LJ = [], LD = [], LS = [], rowSum = new Float64Array(n), off = new Int32Array(n + 1), nbr = [], wt = [];
+  const grid = new Map(), key = (a, b, c) => ((a + 512) * 1024 + (b + 512)) * 1024 + (c + 512);
+  const cell = i => [Math.floor(P[i*3] / R), Math.floor(P[i*3+1] / R), Math.floor(P[i*3+2] / R)];
+  for (let i = 0; i < n; i++) { const k = key(...cell(i)); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(i); }
+  for (let i = 0; i < n; i++) {
+    const [a, b, c] = cell(i);
+    for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) for (let dc = -1; dc <= 1; dc++) {
+      const l = grid.get(key(a + da, b + db, c + dc)); if (!l) continue;
+      for (const j of l) {
+        if (j === i || kind[j] !== kind[i]) continue;
+        const dx = P[i*3]-P[j*3], dy = P[i*3+1]-P[j*3+1], dz = P[i*3+2]-P[j*3+2];
+        const d2 = dx*dx + dy*dy + dz*dz; if (d2 > R2) continue;
+        const w = Math.exp(-d2 * inv); rowSum[i] += w; nbr.push(j); wt.push(w);
+        if (i < j) { PI.push(i); PJ.push(j); PW.push(w); }
+        const dxy = Math.hypot(dx, dy); let d = -1, sg = 0;
+        if (dxy < 0.25 && Math.abs(dz) > 0.2 && Math.abs(dz) < 0.9) { d = 0; sg = dz < 0 ? 1 : -1; }
+        else if (dxy > 0.5 && dxy < 1.05 && Math.abs(dz) < 0.3) { const k = ((Math.round(Math.atan2(-dy, -dx) / (Math.PI / 3)) % 6) + 6) % 6; d = 1 + k % 3; sg = k < 3 ? 1 : -1; }
+        if (d >= 0) { LI.push(i); LJ.push(j); LD.push(d); LS.push(sg); }
+      }
+    }
+    off[i + 1] = nbr.length;
+  }
+  const I32 = a => Int32Array.from(a);
+  return { n, off, nbr: I32(nbr), wt: Float32Array.from(wt), rowSum,
+           PI: I32(PI), PJ: I32(PJ), PW: Float32Array.from(PW),
+           LI: I32(LI), LJ: I32(LJ), LD: Int8Array.from(LD), LS: Int8Array.from(LS) };
+}
+
+/* ── SIMD pair kernel (source: pair.c, in the comment at the end of this section) ── */
+const PAIR_WASM = 'AGFzbQEAAAABEQFgDX9/f39/fH9/f39/f38AAwIBAAQFAXABAQEFAwEAAQYIAX8BQYDIAAsHEgIGbWVtb3J5AgAFcGFpcnMAAAqsCQGpCQ4CfwF8An8BewF/B3sDfwF7AX8BewF/GHsBfAF/AkAgAEEBSA0AQQAhDQNAAkAgBCANai0AAEUNACAMIA1BA3RqIg4rAwAhDyALIA1BBnQiEGoiEf0AADAhEiAKIBBqIhP9AAAwIRQgEf0AACAhFSAT/QAAICEWIBH9AAAQIRcgE/0AABAhGCAR/QAAACEZIBP9AAAAIRoCQCABIA1BAnRqIhtBBGooAgAiHCAbKAIAIhtMDQAgCSAQaiId/QAAMCEeIAggEGoiH/0AADAhICAHIBBqIiH9AAAwISIgBiAQaiIQ/QAAMCEjIB39AAAgISQgH/0AACAhJSAh/QAAICEmIBD9AAAgIScgHf0AABAhKCAf/QAAECEpICH9AAAQISogEP0AABAhKyAd/QAAACEsIB/9AAAAIS0gIf0AAAAhLiAQ/QAAACEvIBwgG2shISACIBtBAnQiG2ohECADIBtqIR8DQAJAIAQgECgCACIcai0AAEUNACAvIAYgHEEGdCIdaiIb/QAAACIw/fIBIC4gByAdaiId/QAAACIx/fIB/fAB/QwAAAAAAAAAAAAAAAAAAAAAIjL98AEgKyAb/QAAECIz/fIBICogHf0AABAiNP3yAf3wAf3wASAnIBv9AAAgIjX98gEgJiAd/QAAICI2/fIB/fAB/fABICMgG/0AADAiN/3yASAiIB39AAAwIjj98gH98AH98AEiOf0hACA5/SEBoCI6IDqiIC8gMf3yASAuIDD98gH98QEgMv3wASArIDT98gEgKiAz/fIB/fEB/fABICcgNv3yASAmIDX98gH98QH98AEgIyA4/fIBICIgN/3yAf3xAf3wASIw/SEAIDD9IQGgIjogOqKgIjogBWUNACAMIBxBA3QiG2oiHSAdKwMAIDogHyoCALuiIjqgOQMAIAggG0EDdCIdaiIc/QAAACExIAkgHWoiO/0AAAAhMiAKIB1qIhsgG/0AAAAgLSA6/RQiMP3yAf3wAf0LAAAgCyAdaiIdICwgMP3yASAd/QAAAP3wAf0LAAAgHP0AABAhMyA7/QAAECE0IBsgKSAw/fIBIBv9AAAQ/fAB/QsAECAdICggMP3yASAd/QAAEP3wAf0LABAgHP0AACAhNSA7/QAAICE2IBsgJSAw/fIBIBv9AAAg/fAB/QsAICAdICQgMP3yASAd/QAAIP3wAf0LACAgHP0AADAhNyA7/QAAMCE4IBsgICAw/fIBIBv9AAAw/fAB/QsAMCAdIB4gMP3yASAd/QAAMP3wAf0LADAgGSAwIDL98gH98AEhGSAaIDEgMP3yAf3wASEaIBcgMCA0/fIB/fABIRcgGCAwIDP98gH98AEhGCAVIDAgNv3yAf3wASEVIBYgMCA1/fIB/fABIRYgEiAwIDj98gH98AEhEiAUIDAgN/3yAf3wASEUIA8gOqAhDwsgEEEEaiEQIB9BBGohHyAhQX9qIiENAAsLIA4gDzkDACATIBr9CwAAIBEgGf0LAAAgEyAY/QsAECARIBf9CwAQIBMgFv0LACAgESAV/QsAICATIBT9CwAwIBEgEv0LADALIA1BAWoiDSAARw0ACwsL';
+let PAIR_MODULE = null;
+try { PAIR_MODULE = new WebAssembly.Module(Uint8Array.from(atob(PAIR_WASM), c => c.charCodeAt(0))); } catch (e) { PAIR_MODULE = null; }
+function makeKernel(n, nb) {
+  if (!PAIR_MODULE) return null;
+  const ex = new WebAssembly.Instance(PAIR_MODULE, {}).exports, m = ex.memory, P = nb.PI.length, BASE = 65536;
+  let at = BASE; const take = bytes => { const p = at; at += Math.ceil(bytes / 16) * 16; return p; };
+  const p = { off: take((n+1)*4), pj: take(P*4), pw: take(P*4), live: take(n) };
+  for (const k of ['ur','ui','pr','pi','ar','ai']) p[k] = take(n*64);
+  p.rs = take(n*8);
+  m.grow(Math.ceil((at - m.buffer.byteLength) / 65536) + 1);
+  const off = new Int32Array(m.buffer, p.off, n+1); for (let e = 0; e < P; e++) off[nb.PI[e]+1]++; for (let i = 0; i < n; i++) off[i+1] += off[i];
+  new Int32Array(m.buffer, p.pj, P).set(nb.PJ); new Float32Array(m.buffer, p.pw, P).set(nb.PW);
+  const V = {}; for (const k of ['ur','ui','pr','pi','ar','ai']) V[k] = new Float64Array(m.buffer, p[k], n*8);
+  const live = new Uint8Array(m.buffer, p.live, n), rsW = new Float64Array(m.buffer, p.rs, n);
+  return function (ur, ui, pr, pi_, nrm, accR, accI, rs) {
+    for (let i = 0; i < n; i++) { live[i] = nrm[i] > 1e-9 ? 1 : 0;
+      for (let k = 0, a = i*7, b = i*8; k < 7; k++, a++, b++) { V.ur[b] = ur[a]; V.ui[b] = ui[a]; V.pr[b] = pr[a]; V.pi[b] = pi_[a]; } }
+    V.ar.fill(0); V.ai.fill(0); rsW.fill(0);
+    ex.pairs(n, p.off, p.pj, p.pw, p.live, COH_THRESHOLD, p.ur, p.ui, p.pr, p.pi, p.ar, p.ai, p.rs);
+    for (let i = 0; i < n; i++) for (let k = 0, a = i*7, b = i*8; k < 7; k++, a++, b++) { accR[a] = V.ar[b]; accI[a] = V.ai[b]; }
+    rs.set(rsW);
+  };
+}
+
+/* scratch buffers, allocated once per world */
+function scratch(n) {
+  const F = k => new Float64Array(k);
+  return { n, ur: F(n*7), ui: F(n*7), nrm: F(n), accR: F(n*7), accI: F(n*7), rs: F(n), tr: F(n*7), ti: F(n*7),
+           sr: F(n*7), si: F(n*7), tw: F(n), hr: F(n*28), hi: F(n*28), cxr: F(7), cxi: F(7), hpr: F(7), hpi: F(7), yr: F(7), yi: F(7), p4: F(4) };
+}
+
+/* dual (left) eigenvectors = row b₂ of the spectral projector, divided by e[b₂] = √½ */
+const leftOf = M => ({ re: Array.from({ length: 7 }, (_, j) => M[0][28+j] / SQ), im: Array.from({ length: 7 }, (_, j) => M[1][28+j] / SQ) });
+const L_ST = leftOf(P_STONE), L_WA = leftOf(P_WATER);
+
+/* ── world ──────────────────────────────────────────────────────────────── */
+function makeWorld(n) {
+  const wst = Float64Array.from([TAU_C + TAU_K, 0, .25, .25, SQ, 0, R6]), wwa = Float64Array.from([TAU_C - TAU_K, 0, .25, -.25, SQ, 0, -R6]);
+  return { cap: n, n, S: new Float32Array(n * 7), P: new Float32Array(n * 3), active: new Uint8Array(n).fill(1),
+           birth: new Int32Array(n), pr: new Float64Array(n * 7), pi: new Float64Array(n * 7),
+           elev: new Float32Array(n), kind: new Uint8Array(n), mat: new Uint8Array(n), m: new Float32Array(n),
+           witness: wst, witness2: wwa, step: 0, k: 0, E: new Float32Array(n), T: new Float32Array(n), emergence: 0, psiHist: [], count: n, sea: 0,
+           wantAlpha: false, alpha: null, C: new Float32Array(n * 4), CX: new Float32Array(n * 7), edges: null, lastNb: null, nb: null, spark: mulberry32(1234) };
+}
+function activeIdx(w) { const o = []; for (let i = 0; i < w.cap; i++) if (w.active[i]) o.push(i); return o; }
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+/* the altitude encoder (paper 5): one number per cell (height above the tide line) → the target point on the stone↔water axis */
+function homeM(elev, sea) { return clamp((elev - sea - 0.45) / 1.1, -1, 1); }
+
+function stepWorld(w) {
+  const n = w.n, nb = w.nb, pr = w.pr, pi_ = w.pi;
+  if (tableName !== CFG.table) { useTable(CFG.table); w.edgesDirty = true; }
+  if (!w.sc) { w.sc = scratch(n); w.sc.kern = makeKernel(n, nb); }
+  const { ur, ui, nrm, accR, accI, rs, tr, ti, sr, si, tw, hr, hi, cxr, cxi, hpr, hpi } = w.sc;
+  w.sea = CFG.tide ? TIDE_AMP * Math.sin(2 * Math.PI * w.step / TIDE_PERIOD) : 0;
+  w.k += CFG.double ? 2 : 1;
+  const ph = (w.k % 2) ? -1 : 1;
+
+  /* 1. the operator itself */
+  const AY = CFG.double ? applyY2 : applyY;
+  tr.set(pr); ti.set(pi_);
+  for (let o = 0; o < n*7; o += 7) AY(tr, ti, o, pr, pi_, o);
+
+  /* 2a. norms and unit states. A cell below 1e-13 is EXACT vacuum (avoids denormal stalls) and is skipped everywhere */
+  for (let i = 0; i < n; i++) {
+    const b = i * 7; let q = 0; for (let k = 0; k < 7; k++) q += pr[b+k]*pr[b+k] + pi_[b+k]*pi_[b+k];
+    if (q < 1e-26) { q = 0; for (let k = 0; k < 7; k++) pr[b+k] = pi_[b+k] = 0; }
+    const d = Math.sqrt(q); nrm[i] = d; const f = d > 1e-9 ? 1 / d : 0;
+    for (let k = 0; k < 7; k++) { ur[b+k] = pr[b+k]*f; ui[b+k] = pi_[b+k]*f; }
+  }
+  /* 2b. coherence-gated averaging: one |⟨ûᵢ,ûⱼ⟩|² per PAIR serves both ends */
+  if (CFG.simd && w.sc.kern) w.sc.kern(ur, ui, pr, pi_, nrm, accR, accI, rs);
+  else {
+  accR.fill(0); accI.fill(0); rs.fill(0);
+  const PI = nb.PI, PJ = nb.PJ, PW = nb.PW;
+  for (let e = 0; e < PI.length; e++) {                  /* hottest loop, unrolled over the 7 components */
+    const i = PI[e], j = PJ[e]; if (nrm[i] <= 1e-9 || nrm[j] <= 1e-9) continue;
+    const a = i * 7, b = j * 7;
+    const dr = ur[a+0]*ur[b+0]+ui[a+0]*ui[b+0]+ur[a+1]*ur[b+1]+ui[a+1]*ui[b+1]+ur[a+2]*ur[b+2]+ui[a+2]*ui[b+2]+ur[a+3]*ur[b+3]+ui[a+3]*ui[b+3]+ur[a+4]*ur[b+4]+ui[a+4]*ui[b+4]+ur[a+5]*ur[b+5]+ui[a+5]*ui[b+5]+ur[a+6]*ur[b+6]+ui[a+6]*ui[b+6];
+    const di = ur[a+0]*ui[b+0]-ui[a+0]*ur[b+0]+ur[a+1]*ui[b+1]-ui[a+1]*ur[b+1]+ur[a+2]*ui[b+2]-ui[a+2]*ur[b+2]+ur[a+3]*ui[b+3]-ui[a+3]*ur[b+3]+ur[a+4]*ui[b+4]-ui[a+4]*ur[b+4]+ur[a+5]*ui[b+5]-ui[a+5]*ur[b+5]+ur[a+6]*ui[b+6]-ui[a+6]*ur[b+6];
+    const c = dr*dr + di*di; if (c <= COH_THRESHOLD) continue;
+    const g = c * PW[e]; rs[i] += g; rs[j] += g;
+    accR[a+0]+=g*pr[b+0];accI[a+0]+=g*pi_[b+0];accR[b+0]+=g*pr[a+0];accI[b+0]+=g*pi_[a+0];
+    accR[a+1]+=g*pr[b+1];accI[a+1]+=g*pi_[b+1];accR[b+1]+=g*pr[a+1];accI[b+1]+=g*pi_[a+1];
+    accR[a+2]+=g*pr[b+2];accI[a+2]+=g*pi_[b+2];accR[b+2]+=g*pr[a+2];accI[b+2]+=g*pi_[a+2];
+    accR[a+3]+=g*pr[b+3];accI[a+3]+=g*pi_[b+3];accR[b+3]+=g*pr[a+3];accI[b+3]+=g*pi_[a+3];
+    accR[a+4]+=g*pr[b+4];accI[a+4]+=g*pi_[b+4];accR[b+4]+=g*pr[a+4];accI[b+4]+=g*pi_[a+4];
+    accR[a+5]+=g*pr[b+5];accI[a+5]+=g*pi_[b+5];accR[b+5]+=g*pr[a+5];accI[b+5]+=g*pi_[a+5];
+    accR[a+6]+=g*pr[b+6];accI[a+6]+=g*pi_[b+6];accR[b+6]+=g*pr[a+6];accI[b+6]+=g*pi_[a+6];
+    
+  }
+  }
+  /* 2c. the lattice. Both couplings are linear in the neighbour, so sum the neighbours FIRST:
+         Σⱼ ψᵢ×ψⱼ = ψᵢ×Σⱼψⱼ          (one product per cell instead of one per bond)
+         Σⱼ ±e_u×ψⱼ = e_u×Σⱼ±ψⱼ       (four directional fields, then a signed permutation) */
+  const doX = CFG.shim === 'cross', doH = CFG.hop === 'octo';
+  if (doH) { const src = HOP_SOURCE[CFG.hopOn];
+    for (let o = 0; o < n*7; o += 7) src(pr, pi_, o, tr, ti, o); }
+  sr.fill(0); si.fill(0); tw.fill(0); hr.fill(0); hi.fill(0);
+  const LI = nb.LI, LJ = nb.LJ, LD = nb.LD, LS = nb.LS, conj = CFG.pairing === 'conj' ? -1 : 1;
+  for (let e = 0; e < LI.length; e++) {
+    const i = LI[e], j = LJ[e]; if (nrm[i] <= 1e-9 || nrm[j] <= 1e-9) continue;
+    const a = i * 7, b = j * 7, h = i * 28 + LD[e] * 7, sg = LS[e]; tw[i]++;
+    sr[a+0]+=pr[b+0];si[a+0]+=conj*pi_[b+0];hr[h+0]+=sg*tr[b+0];hi[h+0]+=sg*ti[b+0];sr[a+1]+=pr[b+1];si[a+1]+=conj*pi_[b+1];hr[h+1]+=sg*tr[b+1];hi[h+1]+=sg*ti[b+1];sr[a+2]+=pr[b+2];si[a+2]+=conj*pi_[b+2];hr[h+2]+=sg*tr[b+2];hi[h+2]+=sg*ti[b+2];sr[a+3]+=pr[b+3];si[a+3]+=conj*pi_[b+3];hr[h+3]+=sg*tr[b+3];hi[h+3]+=sg*ti[b+3];sr[a+4]+=pr[b+4];si[a+4]+=conj*pi_[b+4];hr[h+4]+=sg*tr[b+4];hi[h+4]+=sg*ti[b+4];sr[a+5]+=pr[b+5];si[a+5]+=conj*pi_[b+5];hr[h+5]+=sg*tr[b+5];hi[h+5]+=sg*ti[b+5];sr[a+6]+=pr[b+6];si[a+6]+=conj*pi_[b+6];hr[h+6]+=sg*tr[b+6];hi[h+6]+=sg*ti[b+6];
+  }
+  for (let i = 0; i < n; i++) {
+    if (nrm[i] <= 1e-9) continue;
+    const b = i * 7, r = rs[i], t = tw[i], x = doX && t > 0;
+    if (x) crossInto(pr, pi_, b, sr, si, b, cxr, cxi, 0);      /* uses ψᵢ before it is overwritten */
+    if (doH) hopInto(hr, hi, i * 28, hpr, hpi);
+    if (!CFG.feed) for (const k of NIL_UNITS) { cxr[k] = cxi[k] = hpr[k] = hpi[k] = 0; }
+    for (let k = 0; k < 7; k++) {
+      let vr = pr[b+k], vi = pi_[b+k];
+      if (r > 1e-10) { vr = (1-T_DIFF)*vr + T_DIFF*accR[b+k]/r; vi = (1-T_DIFF)*vi + T_DIFF*accI[b+k]/r; }
+      if (x) { vr += LAMBDA_X*cxr[k]/t; vi += LAMBDA_X*cxi[k]/t; }
+      if (doH) { vr += LAMBDA_H*hpr[k]; vi += LAMBDA_H*hpi[k]; }
+      pr[b+k] = vr; pi_[b+k] = vi;          /* safe: neighbour sums were gathered above */
+    }
+  }
+  const cap = CFG.cap, cap2 = cap * cap;                 /* the faucet: how far a cell may swell beyond the unit sphere */
+  for (let i = 0; i < n; i++) { const b = i * 7; let q = 0; for (let k = 0; k < 7; k++) q += pr[b+k]*pr[b+k] + pi_[b+k]*pi_[b+k]; if (q > cap2) { const f = cap / Math.sqrt(q); for (let k = 0; k < 7; k++) { pr[b+k] *= f; pi_[b+k] *= f; } } }
+
+  /* 3. altitude → home (Higgs/Yukawa analogue); acts only on the two eternal modes. (Explicit pole-pull sharpening was ablated: no measurable effect, removed.) */
+  const P4 = w.sc.p4;
+  for (let i = 0; i < n; i++) {
+    const b = i * 7;
+    if (w.kind[i] === 0 ? CFG.home === 'none' : CFG.sky === 'free' && CFG.home !== 'self') continue;
+    if (CFG.home === 'self' && (w.kind[i] === 0 || CFG.sky === 'free')) {        /* rescale Pψ toward unit norm, keeping c₊:c₋ */
+      projectBoth(pr, pi_, b, P4); const ar = P4[0], ai = P4[1], br = P4[2], bi = P4[3], M = ar*ar + ai*ai + br*br + bi*bi; if (M < 1e-12) continue;
+      const g = BETA * (1 / Math.sqrt(M) - 1);
+      for (let k = 0; k < 7; k++) {
+        pr[b+k] += g * (ar*E_ST.re[k] - ai*E_ST.im[k] + br*E_WA.re[k] - bi*E_WA.im[k]);
+        pi_[b+k] += g * (ar*E_ST.im[k] + ai*E_ST.re[k] + br*E_WA.im[k] + bi*E_WA.re[k]);
+      }
+      continue;
+    }
+    projectBoth(pr, pi_, b, P4); let cpR = P4[0], cpI = P4[1], cmR = P4[2], cmI = P4[3];
+    let kp = 0, km = 0;
+    if (w.kind[i] === 0) { const m = homeM(w.elev[i], w.sea); kp = Math.sqrt((1 + m) / 2); km = ph * Math.sqrt((1 - m) / 2); }
+    cpR += BETA * (kp - cpR); cpI -= BETA * cpI; cmR += BETA * (km - cmR); cmI -= BETA * cmI;
+    const sR = cpR - P4[0], sI = cpI - P4[1], wR = cmR - P4[2], wI = cmI - P4[3];
+    for (let k = 0; k < 7; k++) {
+      pr[b+k] += sR*E_ST.re[k] - sI*E_ST.im[k] + wR*E_WA.re[k] - wI*E_WA.im[k];
+      pi_[b+k] += sR*E_ST.im[k] + sI*E_ST.re[k] + wR*E_WA.im[k] + wI*E_WA.re[k];
+    }
+  }
+
+  readState(w);
+  w.psiHist.push(computePsi(w)); if (w.psiHist.length > 400) w.psiHist.shift();
+  w.step++;
+  return w;
+}
+
+/* both eternal coefficients, compiled from the matrix-derived left vectors (nonzero entries only) */
+const projectBoth = (() => {
+  const line = L => { const R = [], I = [];
+    for (let k = 0; k < 7; k++) { const a = L.re[k], b = L.im[k];
+      if (Math.abs(a) > 1e-12) { R.push(`(${a})*x[o+${k}]`); I.push(`(${a})*y[o+${k}]`); }
+      if (Math.abs(b) > 1e-12) { R.push(`(${-b})*y[o+${k}]`); I.push(`(${b})*x[o+${k}]`); } }
+    return [R.join('+'), I.join('+')]; };
+  const [a, b] = line(L_ST), [c, d] = line(L_WA);
+  return new Function('x', 'y', 'o', 'out', `out[0]=${a};out[1]=${b};out[2]=${c};out[3]=${d};`);
+})();
+
+/* everything read OFF the state (never feeds back into it except through the next tick's ψ) */
+function readState(w) {
+  if (!w.sc) { w.sc = scratch(w.n); w.sc.kern = makeKernel(w.n, w.nb); }
+  const n = w.n, nb = w.nb, pr = w.pr, pi_ = w.pi, P4 = w.sc.p4;
+  /* readouts: material = which eigenmode (spectral projector, sign-blind so water's breathing doesn't flicker it);
+        aliveness = ‖Yψ‖²/‖ψ‖² — 1 for the eternal modes, >1 for transient, <1 for sand and decaying spirals */
+  const mats = w.mat, mm = w.m;
+  for (let i = 0; i < n; i++) {
+    const b = i * 7; projectBoth(pr, pi_, b, P4); const cpR = P4[0], cpI = P4[1], cmR = P4[2], cmI = P4[3];
+    const pp = cpR*cpR + cpI*cpI, pm = cmR*cmR + cmI*cmI, M = pp + pm;
+    w.C[i*4] = cpR; w.C[i*4+1] = cpI; w.C[i*4+2] = cmR; w.C[i*4+3] = cmI;
+    mm[i] = M > 1e-9 ? (pp - pm) / M : 0;
+    mats[i] = M < 0.25 ? 3 : mm[i] > M_EDGE ? 0 : mm[i] < -M_EDGE ? 2 : 1;
+    let q0 = 0, q1 = 0;
+    applyY(pr, pi_, b, w.sc.yr, w.sc.yi, 0);
+    for (let r = 0; r < 7; r++) { q1 += w.sc.yr[r]**2 + w.sc.yi[r]**2; q0 += pr[b+r]**2 + pi_[b+r]**2; }
+    w.E[i] = q0 > 1e-12 ? q1 / q0 : 1;                       /* breath: the stone/water mixture seen through Y (non-orthogonal modes) */
+    let tt = 0;                                              /* transient: distance of ψ from the eternal subspace span{e₊, e₋} */
+    for (let k = 0; k < 7; k++) {
+      const rr = pr[b+k] - (cpR*E_ST.re[k] - cpI*E_ST.im[k] + cmR*E_WA.re[k] - cmI*E_WA.im[k]);
+      const ri = pi_[b+k] - (cpR*E_ST.im[k] + cpI*E_ST.re[k] + cmR*E_WA.im[k] + cmI*E_WA.re[k]);
+      tt += rr*rr + ri*ri;
+    }
+    w.T[i] = tt;
+  }
+  for (let i = 0; i < n; i++) {
+    const b = i * 7, S = w.S, alive = Math.min(1, 6 * Math.sqrt(w.T[i]));
+    S[b] = mats[i] === 3 ? TAU_AIR + 0.2 * alive : TAU_C + TAU_K * mm[i] + 0.25 * alive;      /* τ is the display screen; the memory is the ±1 pair */
+    S[b+1] = pr[b+1]; S[b+2] = pr[b+2]; S[b+3] = pr[b+3]; S[b+4] = pr[b+4]; S[b+5] = pr[b+5]; S[b+6] = pi_[b+6];
+  }
+  w.curStale = true;                     /* bond currents are a readout: computed when drawn, not per tick */
+  w.alpha = w.wantAlpha ? localAlpha(w.S, n, nb) : null;
+}
+
+
+/* ── readout only (never feeds back): the octonion cross-product current ψᵢ×ψⱼ along every lattice bond.
+      edge unit = which Fano unit carries most of it; edge mag = |ψᵢ×ψⱼ|; per-cell CX = mean bond current per unit ── */
+function buildEdges(w) {
+  const nb = w.nb, I = [], J = [];
+  for (let e = 0; e < nb.LI.length; e++) if (nb.LI[e] < nb.LJ[e]) { I.push(nb.LI[e]); J.push(nb.LJ[e]); }
+  w.edges = { n: I.length, I: Int32Array.from(I), J: Int32Array.from(J), unit: new Uint8Array(I.length), mag: new Float32Array(I.length) };
+}
+const _cr = new Float64Array(7), _ci = new Float64Array(7);
+function computeCurrents(w) {
+  if (!w.edges) buildEdges(w);
+  w.curStale = false;
+  const E = w.edges, pr = w.pr, pi_ = w.pi, CX = w.CX, deg = new Float32Array(w.n); CX.fill(0);
+  for (let e = 0; e < E.n; e++) {
+    const bi = E.I[e] * 7, bj = E.J[e] * 7; _cr.fill(0); _ci.fill(0);
+    crossInto(pr, pi_, bi, pr, pi_, bj, _cr, _ci, 0);
+    let q = 0, best = -1, bu = 0;
+    for (let c = 0; c < 7; c++) { const m = Math.hypot(_cr[c], _ci[c]); q += m * m; if (m > best) { best = m; bu = c; } CX[E.I[e]*7+c] += m; CX[E.J[e]*7+c] += m; }
+    E.unit[e] = bu; E.mag[e] = Math.sqrt(q); deg[E.I[e]]++; deg[E.J[e]]++;
+  }
+  for (let i = 0; i < w.n; i++) if (deg[i]) for (let c = 0; c < 7; c++) CX[i*7+c] /= deg[i];
+}
+
+function localAlpha(S, n, nb) {                           /* display only */
+  const tau = new Float64Array(n); let mean = 0;
+  for (let i = 0; i < n; i++) { tau[i] = Math.abs(S[i*7]); mean += tau[i]; }
+  mean /= n; let v = 0; for (let i = 0; i < n; i++) v += (tau[i] - mean) ** 2;
+  const sd = Math.sqrt(v / n) + 1e-10, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let acc = 0; for (let e = nb.off[i]; e < nb.off[i + 1]; e++) acc += nb.wt[e] * tau[nb.nbr[e]];
+    out[i] = ALPHA_Y * (acc / (nb.rowSum[i] + 1e-10) - mean) / sd;
+  }
+  return out;
+}
+
+/* ── Ψ convergence scalar (unchanged in form; materials now come from the eigenmode content, not τ thresholds) ── */
+function computePsi(w) {
+  const N = w.n; if (N < 3) return 0;
+  const tau = new Float64Array(N), mats = w.mat; let tm = 0;
+  for (let a = 0; a < N; a++) { tau[a] = Math.abs(w.S[a*7]); tm += tau[a]; }
+  tm /= N;
+  const cnt = [0, 0, 0, 0]; for (let a = 0; a < N; a++) cnt[mats[a]]++;
+  const present = [0, 1, 2].filter(m => cnt[m] > 1); let psiF = 0;
+  if (present.length >= 2) {
+    let bv = 0, wv = 0;
+    for (const m of present) {
+      let mu = 0; for (let a = 0; a < N; a++) if (mats[a] === m) mu += tau[a]; mu /= cnt[m];
+      let v = 0; for (let a = 0; a < N; a++) if (mats[a] === m) v += (tau[a] - mu) ** 2; v /= cnt[m];
+      bv += cnt[m] * (mu - tm) ** 2; wv += v * cnt[m];
+    }
+    psiF = 1 - Math.exp(-(bv / N) / (wv / N + 1e-10) / PSI_F_SCALE);
+  }
+  /* sky ('air') is not part of the world's material budget: Ψ is measured over stone / sand / water only */
+  const NS = cnt[0] + cnt[1] + cnt[2] + 1e-10, fs = (cnt[0] + cnt[1]) / NS, psiS = Math.exp(-(((fs - PSI_SOLID_CENTRE) / PSI_SOLID_WIDTH) ** 2));
+  const qs = PSI_TARGET.slice(0, 3).map(v => v + 1e-10), qn = qs.reduce((a, b) => a + b, 0);
+  let kl = 0;
+  for (let i = 0; i < 3; i++) { const p = cnt[i] / NS; if (p > 1e-10) kl += p * Math.log(p / (qs[i] / qn)); }
+  return Math.pow(psiF * psiS * Math.exp(-kl), 1 / 3);
+}
+function psiRate(w) {
+  const h = w.psiHist.slice(-PSI_WINDOW); if (h.length < 2) return Infinity;
+  let s = 0; for (let i = 0; i < h.length - 1; i++) s += Math.abs(h[i+1] - h[i]);
+  return s / (h.length - 1);
+}
+const isConverged = w => w.psiHist.length >= PSI_WINDOW && psiRate(w) < PSI_CONVERGE_THR;
+
+/* ── diagnostics (poles are now the exact eigenmodes, not fitted means) ─── */
+function unitOf(w) { let q = 0; for (let k = 0; k < 7; k++) q += w[k] * w[k]; const d = Math.sqrt(q) + 1e-30; return Array.from(w, v => v / d); }
+function poleCoherence(w, pole) {
+  const u = unitOf(pole); let acc = 0, n = 0;
+  for (let i = 0; i < w.cap; i++) if (w.active[i]) {
+    let q = 0, d = 0; for (let k = 0; k < 7; k++) { q += w.S[i*7+k] ** 2; d += w.S[i*7+k] * u[k]; }
+    acc += d * d / (q + 1e-30); n++;
+  }
+  return n ? acc / n : 0;
+}
+function poleSeparation(w) {
+  const a = unitOf(w.witness), b = unitOf(w.witness2); let acc = 0, n = 0;
+  for (let i = 0; i < w.cap; i++) if (w.active[i]) {
+    let q = 0, d1 = 0, d2 = 0; for (let k = 0; k < 7; k++) { q += w.S[i*7+k] ** 2; d1 += w.S[i*7+k] * a[k]; d2 += w.S[i*7+k] * b[k]; }
+    acc += Math.abs(d1 * d1 - d2 * d2) / (q + 1e-30); n++;
+  }
+  return n ? acc / n : 0;
+}
+function poleAngleDeg(w) {
+  const a = unitOf(w.witness), b = unitOf(w.witness2); let d = 0; for (let k = 0; k < 7; k++) d += a[k] * b[k];
+  return Math.acos(Math.max(-1, Math.min(1, d))) * 180 / Math.PI;
+}
+function stateToPos(s) {
+  const re = s[1]*s[3] + s[2]*s[4], im = s[2]*s[3] - s[1]*s[4];
+  return [re * SCALE_XY, im * SCALE_XY, -Math.abs(s[0]) * SCALE_Z];
+}
+
+/* ── genesis: the island (geometry only — no material is painted) ───────── */
+const WORLD_RADIUS = 12.0, ISLAND_RADIUS = 4.5, ISLAND_HEIGHT = 2.2, ISLAND_SIGMA = 2.0;
+const WATER_Z = -0.3, WATER_DEPTH_Z = -1.2, CELL_SPACING = 0.8;
+function arange(a, b, s) { const o = [], n = Math.ceil((b - a) / s - 1e-12); for (let i = 0; i < n; i++) o.push(a + i * s); return o; }
+const inSphere = (x, y, z) => x*x + y*y + z*z <= (WORLD_RADIUS * CFG.size) ** 2;
+function islandHeight(x, y) {
+  const r = Math.sqrt(x*x + y*y); if (r > ISLAND_RADIUS) return null;
+  return ISLAND_HEIGHT * Math.exp(-(r*r) / (2 * ISLAND_SIGMA * ISLAND_SIGMA)) + 0.12*Math.sin(x*1.3)*Math.cos(y*1.1) + 0.08*Math.cos(x*2.1 + y);
+}
+function createIslandCells(seed) {
+  const rng = mulberry32(seed), gauss = makeNormal(rng), P = [], E = [], K = [];
+  const add = (pos, elev, kind) => { P.push(pos[0], pos[1], pos[2]); E.push(elev); K.push(kind); };
+  const WATER_OUTER = WORLD_RADIUS * 0.85 * CFG.size;
+  const s = CELL_SPACING, xs = arange(-WATER_OUTER, WATER_OUTER + s, s), ys = arange(-WATER_OUTER, WATER_OUTER + s*Math.sqrt(3)/2, s*Math.sqrt(3)/2);
+  ys.forEach((y, row) => {
+    const xo = (row % 2) ? s / 2 : 0;
+    xs.forEach(x0 => {
+      const x = x0 + xo, r = Math.sqrt(x*x + y*y); if (r > WATER_OUTER) return;
+      const h = islandHeight(x, y);
+      if (h !== null) {
+        for (const dz of [0.0, -s * 0.6]) { const z = h + dz; if (inSphere(x, y, z)) add([x, y, z], h, 0); }   /* both layers read the surface height */
+      } else {
+        const zs = WATER_Z + 0.1 * gauss();
+        if (inSphere(x, y, zs)) add([x, y, zs], WATER_Z, 0);
+        if (rng() < 0.5) { const zd = WATER_DEPTH_Z + 0.15 * gauss(); if (inSphere(x, y, zd)) add([x, y, zd], -1.2, 0); }
+      }
+    });
+  });
+  const as = s * 1.6;
+  for (const z of arange(ISLAND_HEIGHT + 0.6, WORLD_RADIUS * 0.72, as)) {
+    const rm = Math.sqrt(Math.max(0, (WORLD_RADIUS * 0.7) ** 2 - z*z)), axs = arange(-rm, rm + as, as);
+    axs.forEach((ay, ri) => {
+      const ao = (ri % 2) ? as / 2 : 0;
+      axs.forEach(ax0 => { const ax = ax0 + ao; if (ax*ax + ay*ay > rm*rm || !inSphere(ax, ay, z)) return; add([ax, ay, z], z, 1); });
+    });
+  }
+  return { P: Float64Array.from(P), E: Float32Array.from(E), K: Uint8Array.from(K), n: K.length };
+}
+function seedFromIsland(seed = 42) {
+  const g = createIslandCells(seed), w = makeWorld(g.n), rng = makeNormal(mulberry32(seed + 1));
+  w.P.set(g.P); w.elev.set(g.E); w.kind.set(g.K);
+  /* genesis state: pure noise. Every cell starts as a random real vector on S⁶ — structure comes only from Y, the kernel and the altitude. */
+  for (let i = 0; i < g.n; i++) {
+    let q = 0; const v = []; for (let k = 0; k < 7; k++) { const x = rng(); v.push(x); q += x * x; }
+    q = Math.sqrt(q); for (let k = 0; k < 7; k++) w.pr[i*7+k] = v[k] / q;
+  }
+  w.nb = buildNeighbors(g.P, g.K, g.n); w.lastNb = w.nb;
+  stepWorld(w); w.step = 0; w.psiHist.length = 0;
+  return w;
+}
+
+/* ── pair.c ──────────────────────────────────────────────────────────
+/* The coherence-gated pair loop. Cells are padded from 7 to 8 components so each is exactly four f64x2 lanes.
+   For every pair i<j:  c = |<u_i,u_j>|^2 ; if c > thr:  acc_i += c*w*psi_j,  acc_j += c*w*psi_i,  rs += c*w
+   Build: clang --target=wasm32 -O3 -msimd128 -nostdlib -Wl,--no-entry -Wl,--export=pairs pair.c * /
+#include <wasm_simd128.h>
+#define V(p,k) wasm_v128_load((p) + 2*(k))
+#define S(p,k,v) wasm_v128_store((p) + 2*(k), v)
+#define add wasm_f64x2_add
+#define sub wasm_f64x2_sub
+#define mul wasm_f64x2_mul
+#define EACH(X) X(0) X(1) X(2) X(3)
+
+__attribute__((export_name("pairs")))
+void pairs(int n, const int *off, const int *PJ, const float *PW, const unsigned char *live, double thr,
+           const double *ur, const double *ui, const double *pr, const double *pi, double *ar, double *ai, double *rs) {
+  for (int i = 0; i < n; i++) {
+    if (!live[i]) continue;
+    const int a = i * 8;
+#define LOAD(k) const v128_t xr##k = V(ur+a,k), xi##k = V(ui+a,k), qr##k = V(pr+a,k), qi##k = V(pi+a,k); v128_t sr##k = V(ar+a,k), si##k = V(ai+a,k);
+    EACH(LOAD)
+    double rsi = rs[i];
+    for (int e = off[i], end = off[i+1]; e < end; e++) {
+      const int j = PJ[e]; if (!live[j]) continue;
+      const int b = j * 8;
+      v128_t dr = wasm_f64x2_const(0, 0), di = wasm_f64x2_const(0, 0);
+#define DOT(k) { const v128_t yr = V(ur+b,k), yi = V(ui+b,k); dr = add(dr, add(mul(xr##k,yr), mul(xi##k,yi))); di = add(di, sub(mul(xr##k,yi), mul(xi##k,yr))); }
+      EACH(DOT)
+      const double x = wasm_f64x2_extract_lane(dr,0) + wasm_f64x2_extract_lane(dr,1);
+      const double y = wasm_f64x2_extract_lane(di,0) + wasm_f64x2_extract_lane(di,1);
+      const double c = x*x + y*y;
+      if (c <= thr) continue;
+      const double g = c * (double)PW[e];
+      rsi += g; rs[j] += g;
+      const v128_t G = wasm_f64x2_splat(g);
+#define ACC(k) sr##k = add(sr##k, mul(G, V(pr+b,k))); si##k = add(si##k, mul(G, V(pi+b,k))); S(ar+b,k, add(V(ar+b,k), mul(G, qr##k))); S(ai+b,k, add(V(ai+b,k), mul(G, qi##k)));
+      EACH(ACC)
+    }
+    rs[i] = rsi;
+#define STORE(k) S(ar+a,k, sr##k); S(ai+a,k, si##k);
+    EACH(STORE)
+  }
+}
+
+*/
+/* == END_SIM == */
+</script>
+<script>
+
+/* == RENDERER ==========================================================
+   What the matrix hands us, and how it is read:
+   · Y₃₂₃'s seven components ARE the seven imaginary octonion units → the Fano plane. Each cell wears its own
+     Fano glyph: nodes sized by |ψₖ|, a phase-hand on each (τ sits at the centre, the hex axes b₁ b₂ η form one side).
+   · The two eternal modes (stone λ=+1, water λ=−1) are a qubit: (c₊, c₋) ∈ S³ → Hopf map → Bloch sphere.
+     latitude m = material (stone N, sand equator, water S), longitude = relative phase, radius = eternal content √M.
+   · Y^α: between ticks the water amplitude turns by e^{iπα}. Stone stands still, water turns half a cycle per tick,
+     sand (a mixture) swirls round the equator. This is Y's fractional power, applied to the one eigenvector we know.
+   · The octonion cross product ψᵢ×ψⱼ between neighbours is drawn as a web; hue = which Fano unit the current drives.
+   · (a₁ ā₂) is the spiral pair's own Hopf coordinate → "phase space" view; |τ| is its height.
+   ====================================================================== */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, bgGrad = null;
+const BAR_H = 88, STRIP_H = 34;
+const cam = { yaw: 0.65, pitch: 0.92, zoom: 1, px: 0, py: 0, spin: true, D: 42 };
+const UI = { view: 0, lens: 0, web: true, glyph: true, panels: true, help: false,
+             waterSpin: false, info: true, name: 'untitled', gpu: true, wire: true, poles: true, show: [true, true, true, true] };   /* show: stone, sand, water, air */
+const VIEW_NAMES = ['world', 'bloch ball', 'phase space', 'material'], LENS_NAMES = ['bloch', 'current', 'alive', 'phasor'];
+const RB = 9, SHELL = [12.5, RB + 0.5, 10.5], ZC = 1.5;
+const UNIT_NAMES = ['τ', 'a₁', 'a₂', 'b₁', 'b₂', 'x', 'η'];
+const VW = [1, 0, 0, 0];                 /* eased weight of each view, so any view can morph into any other */
+let world = seedFromIsland(42), paused = false, selected = -1, tickAlpha = 0, Bf = null;
+let fps = 0, fpsCount = 0, fpsT = performance.now(), simPerSec = 0, simCount = 0;
+const RATES = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 0]; let rateIdx = 2;   /* ticks per second; 0 = as fast as possible */
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W * DPR); cv.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const cy = (H - BAR_H) * 0.5;
+  bgGrad = ctx.createRadialGradient(W / 2, cy, 10, W / 2, cy, Math.max(W, H) * 0.8);
+  bgGrad.addColorStop(0, '#0b1733'); bgGrad.addColorStop(0.55, '#050b1a'); bgGrad.addColorStop(1, '#02040a');
+}
+window.addEventListener('resize', resize); resize();
+/* Coming back from another app, Android may have reclaimed the canvas: its 2× transform resets to 1× without any resize
+   event (the scene shrinks into the upper-left corner) and cached sprite canvases can come back blank. So the transform
+   is re-asserted every frame (see render), and the caches are rebuilt on return. */
+function repaintAll() { resize(); sprites.clear(); discCache.clear(); dirty = true; }
+cv.addEventListener('contextrestored', repaintAll);
+for (const ev of ['pageshow', 'focus']) window.addEventListener(ev, () => setTimeout(repaintAll, 0));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastT = performance.now(); accum = 0; setTimeout(repaintAll, 0); } });
+
+/* ── colour ─────────────────────────────────────────────────────────────── */
+function hsv(h, s, v) {
+  h = ((h % 360) + 360) % 360; const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c; let r, g, b;
+  if (h < 60) { r = c; g = x; b = 0; } else if (h < 120) { r = x; g = c; b = 0; } else if (h < 180) { r = 0; g = c; b = x; }
+  else if (h < 240) { r = 0; g = x; b = c; } else if (h < 300) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
+  return [Math.floor((r + m) * 255), Math.floor((g + m) * 255), Math.floor((b + m) * 255)];
+}
+const mix = (a, b, t) => a + (b - a) * t;
+const ease = t => t * t * (3 - 2 * t);
+const POLE_ST = [255, 208, 142], POLE_WA = [58, 148, 255], SAND_C = [196, 232, 160], AIR_C = [170, 150, 255];
+const UNIT_RGB = [48, 340, 12, 140, 200, 275, 168].map(h => hsv(h, 0.75, 1));
+const LINE_STYLES = Array.from({ length: 16 }, (_, i) => 'rgba(190,225,255,' + (i / 15 * 0.9).toFixed(2) + ')');
+const NODE_STYLES = UNIT_RGB.map(c => Array.from({ length: 8 }, (_, i) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (0.15 + i / 7 * 0.85).toFixed(2) + ')'));
+function blochRGB(m, phi, o) {                 /* poles gold/blue, equator = the relative phase wheel */
+  const pole = m >= 0 ? POLE_ST : POLE_WA, t = Math.sqrt(Math.max(0, 1 - m * m)) * 0.85, wv = hsv(phi * 180 / Math.PI, 0.85, 1);
+  o[0] = mix(pole[0], wv[0], t); o[1] = mix(pole[1], wv[1], t); o[2] = mix(pole[2], wv[2], t);
+}
+const HEAT = [[16, 24, 70], [120, 30, 150], [240, 70, 140], [255, 200, 90], [255, 250, 220]];
+function heat(v, o) { const x = clamp(v, 0, 1) * 4, i = Math.min(3, Math.floor(x)), f = x - i; for (let k = 0; k < 3; k++) o[k] = mix(HEAT[i][k], HEAT[i + 1][k], f); }
+
+const sprites = new Map();
+function sprite(r, g, b) {
+  r = clamp(r | 0, 0, 255); g = clamp(g | 0, 0, 255); b = clamp(b | 0, 0, 255);
+  const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4); let s = sprites.get(key); if (s) return s;
+  const R = (r >> 4) * 17, G = (g >> 4) * 17, Bq = (b >> 4) * 17, c = document.createElement('canvas'); c.width = c.height = 48;
+  const x = c.getContext('2d'), gr = x.createRadialGradient(24, 24, 0, 24, 24, 24);
+  gr.addColorStop(0, 'rgba(' + ((R + 255) >> 1) + ',' + ((G + 255) >> 1) + ',' + ((Bq + 255) >> 1) + ',1)');
+  gr.addColorStop(0.16, 'rgba(' + R + ',' + G + ',' + Bq + ',.85)');
+  gr.addColorStop(0.5, 'rgba(' + R + ',' + G + ',' + Bq + ',.20)');
+  gr.addColorStop(1, 'rgba(' + R + ',' + G + ',' + Bq + ',0)');
+  x.fillStyle = gr; x.fillRect(0, 0, 48, 48); sprites.set(key, c); return c;
+}
+
+/* ── camera ─────────────────────────────────────────────────────────────── */
+let CS = 1, SN = 0, CP = 1, SP = 0, KS = 10, CXc = 0, CYc = 0;
+function camSetup() {
+  CS = Math.cos(cam.yaw); SN = Math.sin(cam.yaw); CP = Math.cos(cam.pitch); SP = Math.sin(cam.pitch);
+  const avail = H - BAR_H - STRIP_H; KS = cam.zoom * Math.min(W * 0.96, avail * 1.15) / (26 * (1 + (CFG.size - 1) * (VW[0] + VW[3])));
+  CXc = W / 2 + cam.px; CYc = avail / 2 + cam.py + 8;
+}
+function pj(x, y, z, o) {
+  const x1 = x * CS - y * SN, y1 = x * SN + y * CS, up = z * CP + y1 * SP, dep = y1 * CP - z * SP, f = cam.D / (cam.D + dep);
+  o[0] = CXc + x1 * KS * f; o[1] = CYc - up * KS * f; o[2] = f; o[3] = dep;
+}
+
+/* ── per-frame cell preparation ─────────────────────────────────────────── */
+function buffers(n) {
+  if (Bf && Bf.n === n) return Bf;
+  const F = k => new Float32Array(k);
+  Bf = { n, fresh: true, dp: F(n), ord: new Int32Array(n).map((_, i) => i), sx: F(n), sy: F(n), sf: F(n), R: F(n), a: F(n), om: F(n), mS: F(n), MS: F(n), phi: F(n), tS: F(n), xs: F(n), ys: F(n),
+         r: new Uint8Array(n), g: new Uint8Array(n), b: new Uint8Array(n), vis: new Uint8Array(n), bkt: new Int32Array(n), cnt: new Int32Array(1025) };
+  return Bf;
+}
+const A9 = new Float64Array(9), OC = [0, 0, 0], PJ = [0, 0, 0, 0];
+const DR = new Float64Array(7), DI = new Float64Array(7);
+/* The factor applied to the water coefficient c₋ for display.
+   spin ON : Y^α, the water mode turns continuously through its λ = −1 half cycle.
+   spin OFF: α = 0 AND the per-tick sign (−1)^k is removed, i.e. water is read in its co-rotating frame and stands still. */
+const WF = [1, 0];
+function waterFactor(w, alpha) {
+  if (UI.waterSpin) { const t = Math.PI * alpha * (CFG.double ? 2 : 1); WF[0] = Math.cos(t); WF[1] = Math.sin(t); }
+  else { WF[0] = (w.k % 2) ? -1 : 1; WF[1] = 0; }
+  return WF;
+}
+function cellDisplay(w, i, alpha) {
+  const b = i * 7, cmR = w.C[i * 4 + 2], cmI = w.C[i * 4 + 3], [cA, sA] = waterFactor(w, alpha);
+  const xr = cmR * (cA - 1) - cmI * sA, xi = cmR * sA + cmI * (cA - 1);
+  for (let k = 0; k < 7; k++) { DR[k] = w.pr[b + k] + xr * E_WA.re[k] - xi * E_WA.im[k]; DI[k] = w.pi[b + k] + xr * E_WA.im[k] + xi * E_WA.re[k]; }
+}
+function prep(w, alpha) {
+  const n = w.n, B = buffers(n), C = w.C, S = w.S, P = w.P, CX = w.CX, kind = w.kind, mat = w.mat;
+  const [cA, sA] = waterFactor(w, alpha), sm = B.fresh ? 1 : 0.28, lens = UI.lens, geo = VW[0] + VW[3];
+  for (let i = 0; i < n; i++) {
+    const b = i * 7, c = i * 4, cpR = C[c], cpI = C[c + 1], cmR = C[c + 2], cmI = C[c + 3];
+    const pp = cpR * cpR + cpI * cpI, pm = cmR * cmR + cmI * cmI, M = pp + pm;
+    const cdR = cmR * cA - cmI * sA, cdI = cmR * sA + cmI * cA;
+    const phi = Math.atan2(cpI * cdR - cpR * cdI, cpR * cdR + cpI * cdI), om = Math.atan2(cpI + cdI, cpR + cdR);
+    const m = M > 1e-9 ? (pp - pm) / M : 0;
+    B.mS[i] += (m - B.mS[i]) * sm; B.MS[i] += (M - B.MS[i]) * sm; B.tS[i] += (S[b] - B.tS[i]) * sm; B.phi[i] = phi;
+    const re = S[b + 1] * S[b + 3] + S[b + 2] * S[b + 4], im = S[b + 2] * S[b + 3] - S[b + 1] * S[b + 4];
+    B.xs[i] += (re - B.xs[i]) * sm; B.ys[i] += (im - B.ys[i]) * sm;
+    const mS = B.mS[i], MS = B.MS[i], tS = B.tS[i], isAir = mat[i] === 3, sky = kind[i] === 1;
+    /* three homes for every cell; the material view shares the world (island) geometry */
+    A9[0] = P[i * 3]; A9[1] = P[i * 3 + 1];
+    A9[2] = (sky ? P[i * 3 + 2] * 0.85 + 0.6 + (tS - 0.05) * 2 : P[i * 3 + 2] * 0.4 + (tS - TAU_WATER) * SCALE_Z) - ZC;
+    const rr = RB * Math.sqrt(Math.min(1, MS)), st = Math.sqrt(Math.max(0, 1 - mS * mS));
+    A9[3] = rr * st * Math.cos(phi); A9[4] = rr * st * Math.sin(phi); A9[5] = rr * mS;
+    A9[6] = B.xs[i] * 12; A9[7] = B.ys[i] * 36; A9[8] = (tS - 0.45) * 16;
+    const x = geo * A9[0] + VW[1] * A9[3] + VW[2] * A9[6], y = geo * A9[1] + VW[1] * A9[4] + VW[2] * A9[7], z = geo * A9[2] + VW[1] * A9[5] + VW[2] * A9[8];
+    pj(x, y, z, PJ); B.sx[i] = PJ[0]; B.sy[i] = PJ[1]; B.sf[i] = PJ[2]; B.dp[i] = PJ[3];
+    B.vis[i] = UI.show[mat[i]] ? 1 : 0;
+    if (VW[3] === 1 && !UI.panels) continue;                 /* material view paints by material: no lens colours needed */
+    /* colour lenses */
+    const alive = Math.min(1, 6 * Math.sqrt(w.T[i]));
+    let inten = 0.5, cr = 255, cg = 255, cb = 255;
+    if (lens === 0) {
+      if (isAir) { const th = Math.atan2(im, re), h = hsv(th * 57.2958 + 210, 0.5, 0.95); cr = h[0]; cg = h[1]; cb = h[2]; inten = 0.16 + 0.22 * alive; }
+      else { blochRGB(mS, phi, OC); const wh = alive * 0.18; cr = mix(OC[0], 255, wh); cg = mix(OC[1], 255, wh); cb = mix(OC[2], 255, wh);
+             inten = (0.45 + 0.55 * Math.sqrt(Math.min(1, MS))) * (0.38 + 0.62 * Math.pow((mS + 1) / 2, 1.3)); }
+    } else if (lens === 1) {
+      let tot = 0, best = 0, bk = 0; for (let k = 0; k < 7; k++) { const v = CX[b + k]; tot += v * v; if (v > best) { best = v; bk = k; } }
+      tot = Math.sqrt(tot); const u = UNIT_RGB[bk], wh = Math.min(0.6, tot * 0.6);
+      cr = mix(u[0], 255, wh); cg = mix(u[1], 255, wh); cb = mix(u[2], 255, wh); inten = 0.1 + Math.min(1, tot * 2.2) * 0.9;
+    } else if (lens === 2) { heat(alive, OC); cr = OC[0]; cg = OC[1]; cb = OC[2]; inten = 0.18 + 0.8 * alive; }
+    else {
+      cellDisplay(w, i, alpha); const h = hsv(Math.atan2(DI[6], DR[6]) * 57.2958, 0.85, 1);
+      cr = h[0]; cg = h[1]; cb = h[2]; inten = 0.18 + 0.8 * Math.min(1, Math.hypot(DR[6], DI[6]) * 1.5);
+    }
+    B.r[i] = cr; B.g[i] = cg; B.b[i] = cb; B.a[i] = inten; B.om[i] = om;
+    B.R[i] = (isAir ? 0.7 : 1.0) * (0.85 + 0.3 * alive) * KS * PJ[2] * 0.78;
+  }
+  B.fresh = false; return B;
+}
+
+/* ── the Fano glyph ─────────────────────────────────────────────────────── */
+/* glyph layout: any table is drawn as the same picture by relabelling points (three corners, three edge midpoints, centre) */
+const SLOTS = [[0,-1],[0.866,0.5],[-0.866,0.5],[0.433,-0.25],[0,0.5],[-0.433,-0.25],[0,0]];
+const SLOT_LINES = [[0,3,1],[1,4,2],[2,5,0],[0,6,4],[1,6,5],[2,6,3],[3,4,5]];
+let FX = [], FL = [], FEND = [], FCIRC = 6;
+function layoutGlyph() {
+  const has = (a, b, c) => FANO.some(l => l.includes(a) && l.includes(b) && l.includes(c));
+  const third = (a, b) => FANO.find(l => l.includes(a) && l.includes(b)).find(k => k !== a && k !== b);
+  const circ = FANO.find(l => !l.includes(0));                 /* τ sits at the centre; a line avoiding τ is the incircle */
+  const mids = circ, at = new Array(7);                         /* each corner is the point completing the line with two midpoints through τ */
+  at[6] = 0; at[3] = mids[0]; at[4] = mids[1]; at[5] = mids[2];
+  at[2] = third(0, at[3]); at[0] = third(0, at[4]); at[1] = third(0, at[5]);
+  if (!has(at[0], at[3], at[1])) { [at[4], at[5]] = [at[5], at[4]]; at[0] = third(0, at[4]); at[1] = third(0, at[5]); }
+  FX = []; at.forEach((unit, slot) => { FX[unit] = SLOTS[slot]; });
+  FL = SLOT_LINES.map(l => l.map(slot => at[slot]));
+  FEND = SLOT_LINES.map(l => [at[l[0]], at[l[2]]]);
+}
+layoutGlyph(); let glyphTable = 'faithful';
+const gA = new Float64Array(7), gP = new Float64Array(7);
+function drawFano(cx, cy, s, dr, di, alpha, big) {
+  let q = 0; for (let k = 0; k < 7; k++) { gA[k] = Math.hypot(dr[k], di[k]); gP[k] = Math.atan2(di[k], dr[k]); q += gA[k] * gA[k]; }
+  const nr = Math.sqrt(q) + 1e-9; for (let k = 0; k < 7; k++) gA[k] /= nr;
+  ctx.lineWidth = big ? 1.4 : 0.8;
+  for (let l = 0; l < 7; l++) {
+    const L = FL[l], lit = Math.min(gA[L[0]], gA[L[1]], gA[L[2]]), lev = Math.min(15, ((0.07 + 1.3 * lit) * alpha * 15) | 0);
+    ctx.strokeStyle = LINE_STYLES[lev]; ctx.beginPath();
+    if (l === FCIRC) ctx.arc(cx, cy, 0.5 * s, 0, 6.2832);
+    else { const e = FEND[l]; ctx.moveTo(cx + FX[e[0]][0] * s, cy + FX[e[0]][1] * s); ctx.lineTo(cx + FX[e[1]][0] * s, cy + FX[e[1]][1] * s); }
+    ctx.stroke();
+  }
+  for (let k = 0; k < 7; k++) {
+    const px = cx + FX[k][0] * s, py = cy + FX[k][1] * s, a = gA[k], r = s * (0.04 + 0.2 * a);
+    ctx.fillStyle = NODE_STYLES[k][Math.min(7, (a * 8 * alpha + 0.5) | 0)]; ctx.beginPath(); ctx.arc(px, py, r, 0, 6.2832); ctx.fill();
+    if (a > 0.06) { const L = s * (0.09 + 0.12 * a); ctx.strokeStyle = LINE_STYLES[Math.min(15, (alpha * 13) | 0)]; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(gP[k]) * L, py - Math.sin(gP[k]) * L); ctx.stroke(); }
+    if (big) { ctx.fillStyle = 'rgba(170,200,235,.75)'; ctx.font = '9px ui-monospace, monospace'; ctx.fillText(UNIT_NAMES[k], px + r + 2, py + 3); }
+  }
+}
+
+/* ── scene layers ───────────────────────────────────────────────────────── */
+function shellRadius() { return (VW[0] + VW[3]) * SHELL[0] * CFG.size + VW[1] * SHELL[1] + VW[2] * SHELL[2]; }
+function drawShell() {
+  const R = shellRadius(), o = [0, 0, 0, 0]; ctx.lineWidth = 1;
+  const poly = (fn, n) => { ctx.beginPath(); for (let i = 0; i <= n; i++) { const p = fn(i / n * 6.2832); pj(p[0], p[1], p[2] - ZC * (VW[0] + VW[3]), o); if (i) ctx.lineTo(o[0], o[1]); else ctx.moveTo(o[0], o[1]); } ctx.stroke(); };
+  for (const l of [-60, -30, 0, 30, 60]) { const lr = l * Math.PI / 180, eq = l === 0;
+    ctx.strokeStyle = eq ? 'rgba(150,215,255,.20)' : 'rgba(120,175,240,.07)'; poly(a => [R * Math.cos(lr) * Math.cos(a), R * Math.cos(lr) * Math.sin(a), R * Math.sin(lr)], 44); }
+  ctx.strokeStyle = 'rgba(120,175,240,.06)';
+  for (let m = 0; m < 6; m++) { const ml = m * Math.PI / 6; poly(a => [R * Math.cos(a) * Math.cos(ml), R * Math.cos(a) * Math.sin(ml), R * Math.sin(a)], 44); }
+}
+function drawPoleLabels() {
+  const al = VW[1]; if (al < 0.05) return; const R = shellRadius(), o = [0, 0, 0, 0]; ctx.font = '11px ui-monospace, monospace';
+  const put = (x, y, z, txt, col) => { pj(x, y, z, o); ctx.fillStyle = col.replace('A', al.toFixed(2)); ctx.fillText(txt, o[0] + 6, o[1] + 4); ctx.beginPath(); ctx.arc(o[0], o[1], 2.5, 0, 6.2832); ctx.fill(); };
+  put(0, 0, R, '⊙ stone  λ=+1', 'rgba(255,214,150,A)'); put(0, 0, -R, '⊕ water  λ=−1', 'rgba(90,170,255,A)'); put(R, 0, 0, 'sand', 'rgba(200,235,170,A)');
+}
+function drawEdges(w, B) {
+  const E = w.edges; if (!E || !UI.web) return;
+  const lw = clamp(KS * 0.05, 0.6, 2.4), wob = 0.5; ctx.lineWidth = lw;
+  const paths = [];                                          /* one pass over the bonds, 3 strengths × 7 units */
+  for (let e = 0; e < E.n; e++) {
+    const mg = E.mag[e]; if (mg < 0.2) continue; const i = E.I[e], j = E.J[e]; if (!B.vis[i] || !B.vis[j]) continue;
+    const key = (mg < 0.38 ? 0 : mg < 0.6 ? 1 : 2) * 7 + E.unit[e], p = paths[key] || (paths[key] = new Path2D());
+    p.moveTo(B.sx[i], B.sy[i]); p.lineTo(B.sx[j], B.sy[j]);
+  }
+  for (let key = 0; key < 21; key++) if (paths[key]) {
+    const c = UNIT_RGB[key % 7], al = [0.07, 0.16, 0.34][key / 7 | 0] * (UI.lens === 2 ? 0.7 : 1);
+    ctx.strokeStyle = 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + al + ')'; ctx.stroke(paths[key]);
+  }
+}
+
+/* ── material view: the same cells, each drawn as the stuff it currently is ─ */
+const discCache = new Map();
+function disc(rgb, core) {                                  /* soft disc; `core` = how far the flat centre reaches */
+  const key = rgb + '|' + core; let c = discCache.get(key); if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(' + rgb + ',1)'); g.addColorStop(core, 'rgba(' + rgb + ',.85)'); g.addColorStop(1, 'rgba(' + rgb + ',0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64); discCache.set(key, c); return c;
+}
+const WATER_SHADES = ['14,52,104', '20,68,128', '26,86,150', '34,106,172', '48,128,192', '78,158,212'];
+const hash = i => { const x = Math.sin(i * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+const rgbStr = (c, k) => 'rgb(' + clamp(c[0] * k | 0, 0, 255) + ',' + clamp(c[1] * k | 0, 0, 255) + ',' + clamp(c[2] * k | 0, 0, 255) + ')';
+const AX = [0, 0], AY = [0, 0], AZ = [0, 0];                /* screen images of half a block edge along x, y, z */
+function quad(x, y, a, b, fill) {
+  ctx.fillStyle = fill; ctx.beginPath();
+  ctx.moveTo(x - a[0] - b[0], y - a[1] - b[1]); ctx.lineTo(x + a[0] - b[0], y + a[1] - b[1]);
+  ctx.lineTo(x + a[0] + b[0], y + a[1] + b[1]); ctx.lineTo(x - a[0] + b[0], y - a[1] + b[1]); ctx.closePath(); ctx.fill();
+}
+function drawMaterial(w, B) {
+  const n = w.n, mats = w.mat, flat = Math.max(0.3, SP), h = 0.42;
+  const sx = SN > 0 ? -1 : 1, sy = CS > 0 ? -1 : 1;          /* which x and y faces look at the camera */
+  for (let k = 0; k < n; k++) {
+    const i = B.ord[k]; if (!B.vis[i]) continue;
+    const u = KS * B.sf[i], x = B.sx[i], y = B.sy[i], mt = mats[i];
+    if (x < -3 * u || x > W + 3 * u || y < -3 * u || y > H + 3 * u) continue;
+    if (mt === 0) {                                          /* stone: faceted block, grey → tan toward the sand boundary */
+      AX[0] = h * u * CS; AX[1] = -h * u * SN * SP; AY[0] = -h * u * SN; AY[1] = -h * u * CS * SP; AZ[0] = 0; AZ[1] = -h * u * CP;
+      const t = clamp((1 - B.mS[i]) * 0.9 + 0.5 * hash(i) - 0.15, 0, 1), col = [mix(130, 172, t), mix(128, 150, t), mix(126, 116, t)], v = 0.9 + 0.2 * hash(i + 7);
+      ctx.globalAlpha = 1;
+      quad(x + sx * AX[0], y + sx * AX[1], AY, AZ, rgbStr(col, 0.55 * v));
+      quad(x + sy * AY[0], y + sy * AY[1], AX, AZ, rgbStr(col, 0.76 * v));
+      quad(x + AZ[0], y + AZ[1], AX, AY, rgbStr(col, 1.1 * v));
+    } else if (mt === 1) {                                   /* sand: scattered grains lying flat */
+      ctx.globalAlpha = 0.95;
+      for (let g = 0; g < 6; g++) {
+        const dx = (hash(i * 7 + g) - 0.5) * 0.85, dy = (hash(i * 13 + g + 3) - 0.5) * 0.85, x1 = dx * CS - dy * SN, y1 = dx * SN + dy * CS;
+        const r = u * (0.07 + 0.07 * hash(i + g * 31)); ctx.fillStyle = g % 3 === 0 ? '#c9ab74' : g % 3 === 1 ? '#e3cc98' : '#f1e2b8';
+        ctx.beginPath(); ctx.ellipse(x + x1 * u, y - y1 * u * SP, r, r * flat, 0, 0, 6.2832); ctx.fill();
+      }
+    } else if (mt === 2) {                                   /* water: overlapping translucent sheets; height and motion set the shade */
+      const alive = Math.min(1, 6 * Math.sqrt(w.T[i])), lift = clamp(2.4 + (B.tS[i] - TAU_WATER) * 14 + w.P[i * 3 + 2] * 1.6 + alive * 1.2, 0, 5) | 0;
+      const r = u * 0.82; ctx.globalAlpha = 0.62; ctx.drawImage(disc(WATER_SHADES[lift], 0.62), x - r, y - r * flat, 2 * r, 2 * r * flat);
+      if (alive > 0.45 && hash(i) > 0.6) { ctx.globalAlpha = 0.5 * alive; ctx.fillStyle = '#cfeeff'; ctx.fillRect(x - u * 0.16, y - 0.6, u * 0.32, 1.2); }
+    } else {                                                 /* air / void: barely-there haze */
+      const r = u * 1.9; ctx.globalAlpha = 0.045; ctx.drawImage(disc('200,214,240', 0.2), x - r, y - r * 0.6, 2 * r, 1.2 * r);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function depthOrder(B) {                                     /* counting sort over 1024 depth slices: linear in cells */
+  const { n, dp, ord, bkt, cnt } = B; let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) { if (dp[i] < lo) lo = dp[i]; if (dp[i] > hi) hi = dp[i]; }
+  const k = 1023 / (hi - lo || 1); cnt.fill(0);
+  for (let i = 0; i < n; i++) { const b = bkt[i] = (hi - dp[i]) * k | 0; cnt[b + 1]++; }
+  for (let b = 0; b < 1024; b++) cnt[b + 1] += cnt[b];
+  for (let i = 0; i < n; i++) ord[cnt[bkt[i]]++] = i;
+}
+function drawGlow(w, B) {
+  const n = w.n, mats = w.mat, ord = B.ord, dp = B.dp;
+  depthOrder(B);                                             /* far → near: solid cells occlude, so the island has volume */
+  if (VW[3] > 0.5) { ctx.globalCompositeOperation = 'source-over'; drawMaterial(w, B); return; }
+  ctx.globalCompositeOperation = 'source-over';
+  for (let k = 0; k < n; k++) {
+    const i = ord[k], R = B.R[i], x = B.sx[i], y = B.sy[i]; if (!B.vis[i] || R < 0.5 || x < -R || x > W + R || y < -R || y > H + R) continue;
+    ctx.globalAlpha = Math.min(1, B.a[i] * 0.8); ctx.drawImage(sprite(B.r[i], B.g[i], B.b[i]), x - R, y - R, 2 * R, 2 * R);
+  }
+  ctx.globalCompositeOperation = 'lighter';                  /* additive only for the living part: where the eternal modes are still being pulled */
+  for (let i = 0; i < n; i++) {
+    if (mats[i] === 3 || !B.vis[i]) continue; const g = Math.min(1, 5 * Math.sqrt(w.T[i])) * B.a[i]; if (g < 0.12) continue;
+    const R = B.R[i] * 1.5, x = B.sx[i], y = B.sy[i]; if (x < -R || x > W + R || y < -R || y > H + R) continue;
+    ctx.globalAlpha = 0.06 * g; ctx.drawImage(sprite(B.r[i], B.g[i], B.b[i]), x - R, y - R, 2 * R, 2 * R);
+  }
+  /* Hopf-fibre satellites: the global phase ω of each cell's (c₊,c₋) as a tiny orbiting spark */
+  if (KS > 8) { ctx.globalAlpha = 0.4; ctx.fillStyle = '#dff';
+    for (let i = 0; i < n; i++) { if (mats[i] === 3 || !B.vis[i]) continue; const R = B.R[i] * 0.5, x = B.sx[i], y = B.sy[i]; if (x < 0 || x > W || y < 0 || y > H) continue;
+      ctx.fillRect(x + Math.cos(B.om[i]) * R - 0.6, y + Math.sin(B.om[i]) * R * 0.6 - 0.6, 1.2, 1.2); } }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+function drawSpirals(w, B) {                               /* sky cells: the decaying spiral pair, arms turn with θ = arg(a₁ā₂) */
+  const n = w.n, mats = w.mat, S = w.S; ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = 0.8;
+  for (let i = 0; i < n; i++) {
+    if (mats[i] !== 3 || !B.vis[i]) continue; const R = B.R[i] * 0.55, x = B.sx[i], y = B.sy[i]; if (R < 4 || x < -R || x > W + R || y < -R || y > H + R) continue;
+    const b = i * 7, th = Math.atan2(S[b + 2] * S[b + 3] - S[b + 1] * S[b + 4], S[b + 1] * S[b + 3] + S[b + 2] * S[b + 4]);
+    ctx.strokeStyle = 'rgba(' + B.r[i] + ',' + B.g[i] + ',' + B.b[i] + ',' + Math.min(0.45, B.a[i] * 1.2).toFixed(2) + ')'; ctx.beginPath();
+    for (let arm = 0; arm < 2; arm++) for (let s = 0; s <= 8; s++) { const f = s / 8, ang = th + arm * Math.PI + f * 2.4, rr = R * (0.12 + 0.88 * f), px = x + Math.cos(ang) * rr, py = y + Math.sin(ang) * rr * 0.62; if (s) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+function drawGlyphs(w, B) {
+  if (!UI.glyph) return; const n = w.n, mats = w.mat, s0 = KS * 0.8; let cnt = 0; ctx.globalCompositeOperation = 'lighter';
+  const all = s0 >= 13;                                      /* zoomed in: every cell wears its Fano plane; otherwise only the solid ones (stone, sand) */
+  for (let i = 0; i < n && cnt < 420; i++) {
+    if (!B.vis[i] || !all && (mats[i] === 2 || mats[i] === 3)) continue; if (all && mats[i] === 3 && s0 < 20) continue;
+    const s = s0 * B.sf[i], x = B.sx[i], y = B.sy[i]; if (s < 7 || x < -s || x > W + s || y < -s || y > H + s) continue;
+    cellDisplay(w, i, tickAlpha); drawFano(x, y, s, DR, DI, 0.7, false); cnt++;
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ── stats, panels, strip, inspector, HUD ───────────────────────────────── */
+const stats = { step: -1, amp: new Float64Array(7), cur: new Float64Array(7), line: new Float64Array(7), w1: 0, w2: 0, sep: 0, ang: 0 };
+function updateStats(w) {
+  if (w.curStale && (UI.web || UI.panels || UI.lens === 1)) { computeCurrents(w); stats.step = -1; }
+  if (stats.step === w.step) return; stats.step = w.step; stats.amp.fill(0); stats.cur.fill(0); const n = w.n;
+  for (let i = 0; i < n; i++) for (let k = 0; k < 7; k++) { stats.amp[k] += w.pr[i * 7 + k] ** 2 + w.pi[i * 7 + k] ** 2; stats.cur[k] += w.CX[i * 7 + k]; }
+  for (let k = 0; k < 7; k++) { stats.amp[k] /= n; stats.cur[k] /= n; }
+  for (let l = 0; l < 7; l++) stats.line[l] = stats.cur[FL[l][0]] + stats.cur[FL[l][1]] + stats.cur[FL[l][2]];
+  stats.w1 = poleCoherence(w, w.witness); stats.w2 = poleCoherence(w, w.witness2); stats.sep = poleSeparation(w); stats.ang = poleAngleDeg(w);
+}
+function panelBox(x, y, s, title) { ctx.fillStyle = 'rgba(5,10,24,.55)'; ctx.fillRect(x, y, s, s); ctx.strokeStyle = 'rgba(70,110,160,.35)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1); ctx.font = '8px ui-monospace, monospace'; ctx.fillStyle = '#6f8fb8'; ctx.fillText(title, x + 4, y + 10); }
+function drawFanoPanel(x, y, s) {
+  panelBox(x, y, s, 'fano · currents'); const cx = x + s / 2, cy = y + s / 2 + 5, sc = s * 0.36; let ml = 1e-9, ma = 1e-9;
+  for (let l = 0; l < 7; l++) ml = Math.max(ml, stats.line[l]); for (let k = 0; k < 7; k++) ma = Math.max(ma, stats.amp[k]);
+  ctx.lineWidth = 1.2;
+  for (let l = 0; l < 7; l++) { const v = stats.line[l] / ml; ctx.strokeStyle = 'rgba(190,225,255,' + (0.1 + 0.8 * v * v).toFixed(2) + ')'; ctx.beginPath();
+    if (l === FCIRC) ctx.arc(cx, cy, 0.5 * sc, 0, 6.2832); else { const e = FEND[l]; ctx.moveTo(cx + FX[e[0]][0] * sc, cy + FX[e[0]][1] * sc); ctx.lineTo(cx + FX[e[1]][0] * sc, cy + FX[e[1]][1] * sc); } ctx.stroke(); }
+  ctx.font = '8px ui-monospace, monospace';
+  for (let k = 0; k < 7; k++) { const c = UNIT_RGB[k], px = cx + FX[k][0] * sc, py = cy + FX[k][1] * sc, r = 1.8 + 4.5 * Math.sqrt(stats.amp[k] / ma);
+    ctx.fillStyle = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; ctx.beginPath(); ctx.arc(px, py, r, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(200,220,245,.8)'; ctx.fillText(UNIT_NAMES[k], px + r + 1, py + 3); }
+}
+function drawBlochPanel(x, y, s, B, w) {
+  panelBox(x, y, s, 'bloch · hopf'); const cx = x + s / 2, cy = y + s / 2 + 5, R = s * 0.36, pit = 0.5, cp = Math.cos(pit), sp = Math.sin(pit), cyw = Math.cos(cam.yaw), syw = Math.sin(cam.yaw);
+  ctx.strokeStyle = 'rgba(120,175,240,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx, cy, R, R * sp, 0, 0, 6.2832); ctx.stroke();
+  const n = w.n, mats = w.mat; ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < n; i++) {
+    if (mats[i] === 3 || !B.vis[i]) continue; const m = B.mS[i], st = Math.sqrt(Math.max(0, 1 - m * m)), rr = Math.sqrt(Math.min(1, B.MS[i]));
+    const X = st * Math.cos(B.phi[i]) * rr, Y = st * Math.sin(B.phi[i]) * rr, Z = m * rr, x1 = X * cyw - Y * syw, y1 = X * syw + Y * cyw;
+    const up = Z * cp + y1 * sp, dep = y1 * cp - Z * sp; ctx.fillStyle = 'rgba(' + B.r[i] + ',' + B.g[i] + ',' + B.b[i] + ',' + (0.5 - 0.3 * clamp(dep, -1, 1)).toFixed(2) + ')';
+    ctx.fillRect(cx + x1 * R - 0.8, cy - up * R - 0.8, 1.6, 1.6);
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.font = '8px ui-monospace, monospace';
+  ctx.fillStyle = 'rgba(255,214,150,.9)'; ctx.fillText('⊙', cx - 3, cy - R * cp - 2); ctx.fillStyle = 'rgba(90,170,255,.9)'; ctx.fillText('⊕', cx - 3, cy + R * cp + 9);
+}
+function drawStrip(w, B) {
+  const y0 = H - BAR_H - STRIP_H, bins = 64, hist = new Float64Array(bins), n = w.n, mats = w.mat; let mx = 0;
+  ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.fillRect(0, y0, W, STRIP_H);
+  for (let i = 0; i < n; i++) { if (mats[i] === 3) continue; const k = clamp(Math.floor((B.mS[i] + 1) / 2 * bins), 0, bins - 1); hist[k]++; }
+  for (let k = 0; k < bins; k++) mx = Math.max(mx, hist[k]);
+  const x0 = 8, ww = W - 16, bw = ww / bins;
+  ctx.fillStyle = 'rgba(200,235,170,.06)'; ctx.fillRect(x0 + ww * (1 - M_EDGE) / 2, y0 + 2, ww * M_EDGE, STRIP_H - 12);
+  for (let k = 0; k < bins; k++) { if (!mx || hist[k] === 0) continue; const m = (k + 0.5) / bins * 2 - 1, p = m >= 0 ? POLE_ST : POLE_WA, a = Math.abs(m), h = Math.max(1, Math.sqrt(hist[k] / mx) * (STRIP_H - 14));
+    ctx.fillStyle = 'rgb(' + (mix(SAND_C[0], p[0], a) | 0) + ',' + (mix(SAND_C[1], p[1], a) | 0) + ',' + (mix(SAND_C[2], p[2], a) | 0) + ')'; ctx.fillRect(x0 + k * bw, y0 + STRIP_H - 10 - h, Math.max(1, bw - 1), h); }
+  ctx.font = '9px ui-monospace, monospace'; ctx.fillStyle = '#5aa0f0'; ctx.fillText('water −1', x0, y0 + STRIP_H - 1);
+  ctx.fillStyle = '#c4e8a0'; ctx.fillText('sand', x0 + ww / 2 - 10, y0 + STRIP_H - 1); ctx.fillStyle = '#ffd08e'; ctx.fillText('stone +1', x0 + ww - 48, y0 + STRIP_H - 1);
+}
+function drawInspector(w, B) {
+  const i = selected; if (i < 0 || i >= w.n || !B.vis[i]) return; cellDisplay(w, i, tickAlpha);
+  const bw = Math.min(W - 12, 270), bh = 132, x = 6, y = H - BAR_H - STRIP_H - bh - 6;
+  ctx.fillStyle = 'rgba(5,10,24,.78)'; ctx.fillRect(x, y, bw, bh); ctx.strokeStyle = 'rgba(90,140,200,.4)'; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1);
+  ctx.globalCompositeOperation = 'lighter'; drawFano(x + 62, y + 70, 46, DR, DI, 1, true); ctx.globalCompositeOperation = 'source-over';
+  const c = i * 4, C = w.C, pp = C[c] ** 2 + C[c + 1] ** 2, pm = C[c + 2] ** 2 + C[c + 3] ** 2, b = i * 7; let q = 0; for (let k = 0; k < 7; k++) q += w.pr[b + k] ** 2 + w.pi[b + k] ** 2;
+  const L = ['▸ ' + MATERIAL_NAMES[w.mat[i]] + (w.kind[i] ? ' · sky' : ' · ground'), 'm (stone↔water)  ' + B.mS[i].toFixed(3), 'relative phase φ  ' + (B.phi[i] * 57.2958).toFixed(0) + '°',
+    '|c₊|² ' + pp.toFixed(3) + '  |c₋|² ' + pm.toFixed(3), 'transient T  ' + w.T[i].toFixed(4), 'breath ‖Yψ‖²/‖ψ‖²  ' + w.E[i].toFixed(3), '|ψ|  ' + Math.sqrt(q).toFixed(3) + '   cell ' + i];
+  ctx.font = '10px ui-monospace, monospace'; ctx.fillStyle = '#cfe3ff'; const tx = x + 124; L.forEach((l, k) => ctx.fillText(l, tx, y + 18 + k * 16));
+  ctx.fillStyle = 'rgba(150,180,215,.6)'; ctx.fillText('tap empty space to close', x + 6, y + bh - 6);
+  ctx.strokeStyle = 'rgba(255,255,210,.9)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(B.sx[i], B.sy[i], Math.max(7, B.R[i] * 0.5), 0, 6.2832); ctx.stroke();
+}
+const SEC = { step: -1, w: null, v: [0, 0, 0] }, secR = new Float64Array(7), secI = new Float64Array(7);
+const SEC_OPS = [PROJ_P, PROJ_Q, PROJ_N].map(compile);
+function sectorEnergy(w) {                  /* mean |projection|² on ground cells: where the state lives in Y's own decomposition */
+  if (SEC.step === w.step && SEC.w === w) return SEC.v; SEC.step = w.step; SEC.w = w; SEC.v = [0, 0, 0]; let n = 0;
+  for (let i = 0; i < w.n; i++) { if (w.kind[i]) continue; n++;
+    SEC_OPS.forEach((op, s) => { op(w.pr, w.pi, i * 7, secR, secI, 0); for (let k = 0; k < 7; k++) SEC.v[s] += secR[k]**2 + secI[k]**2; }); }
+  SEC.v = SEC.v.map(x => x / n); return SEC.v;
+}
+function drawHUD(w, B) {
+  if (UI.info) drawReadout(w, B);
+  if (UI.help) drawHelp();
+}
+function drawReadout(w, B) {
+  const mc = [0, 0, 0, 0]; for (let i = 0; i < w.n; i++) mc[w.mat[i]]++;
+  const psi = w.psiHist.length ? w.psiHist[w.psiHist.length - 1] : 0, rate = psiRate(w);
+  ctx.font = '10px ui-monospace, monospace'; ctx.fillStyle = '#8fb0d6';
+  const lines = ['step ' + w.step + '  tide ' + (w.sea >= 0 ? '+' : '') + w.sea.toFixed(2) + '  α ' + (UI.waterSpin ? tickAlpha : 0).toFixed(2), 'fps ' + fps + '  sim ' + simPerSec + '/s  cells ' + w.n,
+    'view ' + VIEW_NAMES[UI.view] + ' · lens ' + LENS_NAMES[UI.lens], 'Y×' + (CFG.double ? 2 : 1) + ' · ' + (CFG.hop === 'octo' ? 'octo' : 'gauss') + ' · ' + CFG.table + ' · cap ' + CFG.cap];
+  lines.forEach((l, i) => ctx.fillText(l, 8, 14 + i * 13));
+  const leg = [[POLE_ST, 'stone', mc[0]], [SAND_C, 'sand', mc[1]], [POLE_WA, 'water', mc[2]], [AIR_C, 'air', mc[3]]];
+  leg.forEach((e, i) => { const y = 14 + (4 + i) * 13; ctx.fillStyle = 'rgb(' + e[0] + ')'; ctx.beginPath(); ctx.arc(11, y - 3, 3, 0, 6.2832); ctx.fill(); ctx.fillStyle = '#8fb0d6'; ctx.fillText(e[1] + ' ' + e[2], 20, y); });
+  const y2 = 14 + 8 * 13; ctx.fillStyle = '#8fb0d6';
+  ctx.fillText('Ψ ' + psi.toFixed(3) + '  dΨ ' + (isFinite(rate) ? rate.toExponential(0) : '···') + (isConverged(w) ? ' ✓' : ''), 8, y2);
+  { const e = sectorEnergy(w); ctx.fillText('sectors  ±1 ' + e[0].toFixed(3) + '  spiral ' + e[1].toExponential(0) + '  nil ' + e[2].toExponential(0), 8, y2 + 39); }
+  ctx.fillText('tick ' + ENG.ms.toFixed(1) + ' ms · ' + (CFG.simd && PAIR_MODULE ? 'simd' : 'js') + ' · ' + (threaded() ? '2 threads' : '1 thread') + ' · draw ' + (gpuOn() ? 'gpu' : '2d'), 8, y2 + 52);
+  ctx.fillText('⊙ ' + stats.w1.toFixed(2) + '  ⊕ ' + stats.w2.toFixed(2) + '  ∠ ' + stats.ang.toFixed(0) + '°', 8, y2 + 13);
+  if (paused) { ctx.fillStyle = '#ffd08e'; ctx.fillText('── paused ──', 8, y2 + 26); }
+  ctx.fillText('“' + UI.name + '”', 8, y2 + 65);
+}
+function drawHelp() {
+    ctx.font = '10px ui-monospace, monospace';
+    const h = ['drag  orbit', 'pinch  zoom · 2 fingers pan', 'tap  inspect a cell', '', 'bottom row: the rules', ' lit = not the default', 'view: cells fly to their own', ' state — world → bloch ball', ' → phase space (a₁ā₂, τ)', 'lens bloch: hue = φ between', ' stone & water modes', 'web: ψᵢ×ψⱼ currents, hue =', ' which Fano unit they drive', 'glyph (zoom in): Fano plane,', ' τ centre, hand = phase', 'stone stands still (λ=+1)', 'water turns ½ cycle / tick (λ=−1)'];
+    const bw = 214, bh = h.length * 14 + 12, x = (W - bw) / 2, y = Math.max(70, (H - BAR_H - bh) / 2);
+    ctx.fillStyle = 'rgba(4,9,20,.88)'; ctx.fillRect(x, y, bw, bh); ctx.strokeStyle = 'rgba(90,140,200,.4)'; ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1);
+    ctx.fillStyle = '#a5c3e1'; h.forEach((l, i) => ctx.fillText(l, x + 10, y + 18 + i * 14));
+}
+
+/* ── GPU drawing: every cell and web line is a quad in one batch, drawn by the graphics chip in a single call and laid
+   onto the 2D canvas between the wireframe and the labels. Premultiplied colour lets glow ("lighter") and ordinary
+   layering share the call. If WebGL is missing or is lost, the 2D code below it is used. ── */
+const GPU = (() => {
+  const c = document.createElement('canvas'); let gl = null, prog, buf, uRes, lost = false;
+  let data = new ArrayBuffer(24 * 6 * 4096), F = new Float32Array(data), U = new Uint32Array(data), nv = 0;
+  const VS = 'attribute vec2 p,u;attribute vec4 c,m;uniform vec2 r;varying vec2 U;varying vec4 C;varying vec3 M;' +
+    'void main(){U=u;C=c;M=m.xyz*255.0;gl_Position=vec4(p.x/r.x*2.0-1.0,1.0-p.y/r.y*2.0,0.0,1.0);}';
+  const FS = 'precision mediump float;varying vec2 U;varying vec4 C;varying vec3 M;' +
+    'void main(){vec3 col=C.rgb;float a=1.0;float d=length(U);' +
+    'if(M.x>2.5){a=clamp((1.0-d)*3.0,0.0,1.0);}' +                                                              /* 3 grain */
+    'else if(M.x>1.5){float k=M.y/255.0;a=d<k?mix(1.0,0.85,d/k):mix(0.85,0.0,clamp((d-k)/(1.0-k),0.0,1.0));}' +   /* 2 disc */
+    'else if(M.x>0.5){vec3 h=(C.rgb+1.0)*0.5;if(d<0.16){col=mix(h,C.rgb,d/0.16);a=mix(1.0,0.85,d/0.16);}' +       /* 1 glow */
+    'else if(d<0.5){a=mix(0.85,0.2,(d-0.16)/0.34);}else{a=mix(0.2,0.0,clamp((d-0.5)*2.0,0.0,1.0));}}' +
+    'a*=C.a;vec3 o=col*a;gl_FragColor=vec4(o,M.z>0.5?max(o.r,max(o.g,o.b)):a);}';
+  function init() {
+    gl = c.getContext('webgl', { premultipliedAlpha: true, antialias: true }); if (!gl) return false;
+    const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; return false; }
+    gl.useProgram(prog); buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    [['p', 2, gl.FLOAT, false, 0], ['u', 2, gl.FLOAT, false, 8], ['c', 4, gl.UNSIGNED_BYTE, true, 16], ['m', 4, gl.UNSIGNED_BYTE, true, 20]]
+      .forEach(([name, size, type, norm, off]) => { const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, type, norm, 24, off); });
+    uRes = gl.getUniformLocation(prog, 'r'); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); return true;
+  }
+  c.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+  c.addEventListener('webglcontextrestored', () => { lost = false; init(); dirty = true; });
+  try { init(); } catch (e) { gl = null; }
+  function vert(x, y, u, v, col, mode) { const o = nv * 6; F[o] = x; F[o+1] = y; F[o+2] = u; F[o+3] = v; U[o+4] = col; U[o+5] = mode; nv++; }
+  return {
+    ok: () => !!gl && !lost,
+    /* corners in order; rgb 0‥255, a 0‥1; mode 0 solid, 1 glow, 2 disc (core 0‥1), 3 grain; add = additive */
+    quad(x0, y0, x1, y1, x2, y2, x3, y3, r, g, b, a, mode, core, add) {
+      if ((nv + 6) * 24 > data.byteLength) { const d = new ArrayBuffer(data.byteLength * 2); new Uint8Array(d).set(new Uint8Array(data)); data = d; F = new Float32Array(d); U = new Uint32Array(d); }
+      const col = ((clamp(a, 0, 1) * 255 | 0) << 24 | (b & 255) << 16 | (g & 255) << 8 | (r & 255)) >>> 0;
+      const md = (mode | (core * 255 | 0) << 8 | (add ? 1 : 0) << 16) >>> 0;
+      vert(x0, y0, -1, -1, col, md); vert(x1, y1, 1, -1, col, md); vert(x2, y2, 1, 1, col, md);
+      vert(x0, y0, -1, -1, col, md); vert(x2, y2, 1, 1, col, md); vert(x3, y3, -1, 1, col, md);
+    },
+    spot(x, y, rx, ry, r, g, b, a, mode, core, add) { this.quad(x - rx, y - ry, x + rx, y - ry, x + rx, y + ry, x - rx, y + ry, r, g, b, a, mode, core, add); },
+    begin() { nv = 0; },
+    end() {
+      if (c.width !== cv.width || c.height !== cv.height) { c.width = cv.width; c.height = cv.height; }
+      gl.viewport(0, 0, c.width, c.height); gl.uniform2f(uRes, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(data, 0, nv * 24), gl.STREAM_DRAW); gl.drawArrays(gl.TRIANGLES, 0, nv);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(c, 0, 0, W, H);
+    }
+  };
+})();
+const gpuOn = () => UI.gpu && GPU.ok();
+const WATER_RGB = WATER_SHADES.map(t => t.split(',').map(Number)), GRAINS = [[201, 171, 116], [227, 204, 152], [241, 226, 184]];
+function gpuEdges(w, B) {
+  const E = w.edges; if (!E || !UI.web) return;
+  const half = clamp(KS * 0.05, 0.6, 2.4) / 2, dim = UI.lens === 2 ? 0.7 : 1;
+  for (let e = 0; e < E.n; e++) {
+    const mg = E.mag[e]; if (mg < 0.2) continue; const i = E.I[e], j = E.J[e]; if (!B.vis[i] || !B.vis[j]) continue;
+    const x0 = B.sx[i], y0 = B.sy[i], x1 = B.sx[j], y1 = B.sy[j], len = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / len * half, ny = (x1 - x0) / len * half;
+    const c = UNIT_RGB[E.unit[e]];
+    GPU.quad(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c[0], c[1], c[2], (mg < 0.38 ? 0.07 : mg < 0.6 ? 0.16 : 0.34) * dim, 0, 0, false);
+  }
+}
+function gpuGlow(w, B) {
+  const n = w.n, mats = w.mat, ord = B.ord;
+  for (let k = 0; k < n; k++) {
+    const i = ord[k], R = B.R[i], x = B.sx[i], y = B.sy[i]; if (!B.vis[i] || R < 0.5 || x < -R || x > W + R || y < -R || y > H + R) continue;
+    GPU.spot(x, y, R, R, B.r[i], B.g[i], B.b[i], Math.min(1, B.a[i] * 0.8), 1, 0, false);
+  }
+  for (let i = 0; i < n; i++) {
+    if (mats[i] === 3 || !B.vis[i]) continue; const g = Math.min(1, 5 * Math.sqrt(w.T[i])) * B.a[i]; if (g < 0.12) continue;
+    const R = B.R[i] * 1.5, x = B.sx[i], y = B.sy[i]; if (x < -R || x > W + R || y < -R || y > H + R) continue;
+    GPU.spot(x, y, R, R, B.r[i], B.g[i], B.b[i], 0.06 * g, 1, 0, true);
+  }
+  if (KS > 8) for (let i = 0; i < n; i++) {
+    if (mats[i] === 3 || !B.vis[i]) continue; const R = B.R[i] * 0.5, x = B.sx[i], y = B.sy[i]; if (x < 0 || x > W || y < 0 || y > H) continue;
+    GPU.spot(x + Math.cos(B.om[i]) * R, y + Math.sin(B.om[i]) * R * 0.6, 0.6, 0.6, 221, 255, 255, 0.4, 0, 0, true);
+  }
+}
+function gpuMaterial(w, B) {
+  const n = w.n, mats = w.mat, flat = Math.max(0.3, SP), h = 0.42, sx = SN > 0 ? -1 : 1, sy = CS > 0 ? -1 : 1;
+  const face = (x, y, a, b, col, k) => GPU.quad(x - a[0] - b[0], y - a[1] - b[1], x + a[0] - b[0], y + a[1] - b[1], x + a[0] + b[0], y + a[1] + b[1], x - a[0] + b[0], y - a[1] + b[1],
+    Math.min(255, col[0] * k), Math.min(255, col[1] * k), Math.min(255, col[2] * k), 1, 0, 0, false);
+  for (let q = 0; q < n; q++) {
+    const i = B.ord[q]; if (!B.vis[i]) continue;
+    const u = KS * B.sf[i], x = B.sx[i], y = B.sy[i], mt = mats[i];
+    if (x < -3 * u || x > W + 3 * u || y < -3 * u || y > H + 3 * u) continue;
+    if (mt === 0) {
+      AX[0] = h * u * CS; AX[1] = -h * u * SN * SP; AY[0] = -h * u * SN; AY[1] = -h * u * CS * SP; AZ[0] = 0; AZ[1] = -h * u * CP;
+      const t = clamp((1 - B.mS[i]) * 0.9 + 0.5 * hash(i) - 0.15, 0, 1), col = [mix(130, 172, t), mix(128, 150, t), mix(126, 116, t)], v = 0.9 + 0.2 * hash(i + 7);
+      face(x + sx * AX[0], y + sx * AX[1], AY, AZ, col, 0.55 * v); face(x + sy * AY[0], y + sy * AY[1], AX, AZ, col, 0.76 * v); face(x + AZ[0], y + AZ[1], AX, AY, col, 1.1 * v);
+    } else if (mt === 1) {
+      for (let g = 0; g < 6; g++) {
+        const dx = (hash(i * 7 + g) - 0.5) * 0.85, dy = (hash(i * 13 + g + 3) - 0.5) * 0.85, x1 = dx * CS - dy * SN, y1 = dx * SN + dy * CS;
+        const r = u * (0.07 + 0.07 * hash(i + g * 31)) * 1.15, c = GRAINS[g % 3];
+        GPU.spot(x + x1 * u, y - y1 * u * SP, r, r * flat, c[0], c[1], c[2], 0.95, 3, 0, false);
+      }
+    } else if (mt === 2) {
+      const alive = Math.min(1, 6 * Math.sqrt(w.T[i])), lift = clamp(2.4 + (B.tS[i] - TAU_WATER) * 14 + w.P[i * 3 + 2] * 1.6 + alive * 1.2, 0, 5) | 0, c = WATER_RGB[lift], r = u * 0.82;
+      GPU.spot(x, y, r, r * flat, c[0], c[1], c[2], 0.62, 2, 0.62, false);
+      if (alive > 0.45 && hash(i) > 0.6) GPU.spot(x, y, u * 0.16, 0.6, 207, 238, 255, 0.5 * alive, 0, 0, false);
+    } else GPU.spot(x, y, u * 1.9, u * 1.14, 200, 214, 240, 0.045, 2, 0.2, false);
+  }
+}
+function gpuScene(w, B, mv) {
+  GPU.begin();
+  if (mv) { depthOrder(B); gpuMaterial(w, B); } else { gpuEdges(w, B); depthOrder(B); gpuGlow(w, B); }
+  GPU.end();
+}
+
+/* ── frame ──────────────────────────────────────────────────────────────── */
+let lastB = null;
+function render() {
+  if (window.innerWidth !== W || window.innerHeight !== H || cv.width !== Math.floor(W * DPR)) resize();
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  for (let v = 0; v < 4; v++) { const t = UI.view === v ? 1 : 0; VW[v] += (t - VW[v]) * 0.09; if (Math.abs(t - VW[v]) < 0.002) VW[v] = t; }
+  { const sum = VW[0] + VW[1] + VW[2] + VW[3]; for (let v = 0; v < 4; v++) VW[v] /= sum; }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, W, H);
+  if (glyphTable !== tableName) { layoutGlyph(); glyphTable = tableName; }
+  camSetup(); updateStats(world);
+  const B = prep(world, tickAlpha); lastB = B;
+  const mv = VW[3] > 0.5;                                    /* material view shows matter only, no instruments */
+  if (UI.wire) drawShell(); if (gpuOn()) gpuScene(world, B, mv); else { if (!mv) drawEdges(world, B); drawGlow(world, B); } if (!mv) { drawSpirals(world, B); drawGlyphs(world, B); } if (UI.poles) drawPoleLabels();
+  drawStrip(world, B);
+  if (UI.panels) { const s = 84; drawFanoPanel(W - s - 6, 6, s); drawBlochPanel(W - s - 6, 6 + s + 6, s, B, world); }
+  drawInspector(world, B); drawHUD(world, B);
+  fpsCount++; const now = performance.now(); if (now - fpsT >= 1000) { fps = fpsCount; fpsCount = 0; fpsT = now; simPerSec = simCount; simCount = 0; }
+}
+
+/* ── engine: the simulation on its own thread when the browser allows it ──
+   The worker is built from the text of the SIM script, so there is one engine, not two. The page keeps a mirror of the
+   world for drawing; the worker sends back state arrays after each batch of ticks. Any failure falls back to one thread. */
+const WORKER_MAIN = `
+let W = null, key = '', epoch = 0;
+onmessage = e => {
+  const d = e.data; Object.assign(CFG, d.cfg);
+  if (d.t === 'load') {
+    const k = CFG.size + '/' + CFG.reach; if (k !== key) { W = seedFromIsland(42); key = k; }
+    W.pr.set(d.pr); W.pi.set(d.pi); W.k = d.k; W.step = d.step; W.psiHist = d.psiHist; epoch = d.epoch; return;
+  }
+  const t0 = performance.now(); let n = 0;
+  do { stepWorld(W); n++; } while (n < d.max && performance.now() - t0 < d.budget);
+  const f = { t: 'frame', epoch, ticks: n, ms: (performance.now() - t0) / n, step: W.step, k: W.k, sea: W.sea, psiHist: W.psiHist,
+              pr: W.pr.slice(), pi: W.pi.slice(), C: W.C.slice(), S: W.S.slice(), T: W.T.slice(), E: W.E.slice(), mat: W.mat.slice(), m: W.m.slice() };
+  postMessage(f, [f.pr.buffer, f.pi.buffer, f.C.buffer, f.S.buffer, f.T.buffer, f.E.buffer, f.mat.buffer, f.m.buffer]);
+};
+postMessage({ t: 'ready' });`;
+const ENG = { worker: null, ready: false, busy: false, epoch: 0, ms: 0, failed: false };
+let accum = 0, lastT = performance.now(), dirty = true, still = 0;
+const threaded = () => ENG.worker && ENG.ready;
+function stopWorker(failed) { if (ENG.worker) ENG.worker.terminate(); ENG.worker = null; ENG.ready = false; ENG.busy = false; if (failed) ENG.failed = true; if (typeof sync === 'function') sync(); }
+function startWorker() {
+  try {
+    const src = document.getElementById('sim').textContent + WORKER_MAIN;
+    const wk = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    ENG.worker = wk;
+    wk.onmessage = e => {
+      const f = e.data; if (ENG.worker !== wk) return;
+      if (f.t === 'ready') { ENG.ready = true; sendLoad(); sync(); return; }
+      if (f.epoch !== ENG.epoch) return;                        /* belongs to a world that was reset */
+      const w = world;
+      for (const k of ['pr', 'pi', 'C', 'S', 'T', 'E', 'mat', 'm']) w[k].set(f[k]);
+      w.step = f.step; w.k = f.k; w.sea = f.sea; w.psiHist = f.psiHist; w.curStale = true;
+      ENG.busy = false; ENG.ms = f.ms; simCount += f.ticks; dirty = true;
+      if (RATES[rateIdx] === 0) pump();                          /* max speed: do not wait for the next screen frame */
+    };
+    wk.onerror = () => stopWorker(true);
+    setTimeout(() => { if (ENG.worker === wk && !ENG.ready) stopWorker(true); }, 6000);
+  } catch (e) { stopWorker(true); }
+}
+function sendLoad() {
+  if (!threaded()) return;
+  ENG.epoch++; ENG.busy = false; const w = world;
+  ENG.worker.postMessage({ t: 'load', epoch: ENG.epoch, cfg: CFG, pr: w.pr, pi: w.pi, k: w.k, step: w.step, psiHist: w.psiHist });
+}
+function pump() {
+  if (!threaded() || ENG.busy || paused || document.hidden) return;
+  let max = 1e9, budget = 33;
+  if (RATES[rateIdx]) { max = Math.floor(accum); if (max < 1) return; accum -= max; budget = 100; if (accum > 3) accum = 0; }
+  ENG.busy = true; ENG.worker.postMessage({ t: 'run', cfg: CFG, max, budget });
+}
+function loop(t) {
+  const dt = Math.min(250, t - lastT); lastT = t;
+  if (cam.spin && ptrs.size === 0) cam.yaw += dt / 1000 * 0.06;
+  if (!paused) {
+    const rate = RATES[rateIdx], t0 = performance.now();
+    if (rate) accum += dt * rate / 1000;
+    if (threaded()) pump();
+    else if (!ENG.worker) {                                      /* one thread (while a worker is starting, wait for it) */
+      let n = 0;
+      if (rate === 0) do { stepWorld(world); n++; } while (performance.now() - t0 < 24);
+      else while (accum >= 1 && performance.now() - t0 < 30) { stepWorld(world); n++; accum -= 1; }
+      if (n) { simCount += n; ENG.ms = (performance.now() - t0) / n; }
+      if (accum > 3) accum = 0;
+    }
+    tickAlpha = !rate ? 0 : ENG.busy ? 1 : clamp(accum, 0, 1);     /* hold at the end of the turn until the next state arrives */
+  }
+  /* paused with a still camera and nothing changing: stop redrawing */
+  if (dirty) { still = 0; dirty = false; } else still++;
+  if (!paused || cam.spin || still < 60) render();
+  requestAnimationFrame(loop);
+}
+for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'click', 'keydown', 'wheel', 'resize'])
+  window.addEventListener(ev, () => { dirty = true; }, { capture: true, passive: true });
+
+/* ── input: orbit, pinch zoom + two-finger pan, tap to inspect ──────────── */
+const ptrs = new Map(); let tapStart = null, pinch0 = null;
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) tapStart = { x: e.clientX, y: e.clientY, moved: false };
+  else { tapStart = null; const [p, q] = [...ptrs.values()]; pinch0 = { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, zoom: cam.zoom, mx: (p.x + q.x) / 2, my: (p.y + q.y) / 2 }; }
+});
+cv.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 1) {
+    if (tapStart && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 6) tapStart.moved = true;
+    cam.yaw -= dx * 0.008; cam.pitch = clamp(cam.pitch + dy * 0.006, 0.12, 1.5);
+  } else if (ptrs.size === 2 && pinch0) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    cam.zoom = clamp(pinch0.zoom * d / pinch0.d, 0.3, 6); cam.px += mx - pinch0.mx; cam.py += my - pinch0.my; pinch0.mx = mx; pinch0.my = my;
+  }
+});
+function endPtr(e) {
+  const had = ptrs.delete(e.pointerId);
+  if (had && ptrs.size === 0 && tapStart && !tapStart.moved) selectAt(tapStart.x, tapStart.y);
+  if (ptrs.size < 2) pinch0 = null; if (ptrs.size === 0) tapStart = null;
+}
+cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = clamp(cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9), 0.3, 6); }, { passive: false });
+function selectAt(mx, my) {
+  if (!lastB) return; const B = lastB; let best = 900, bi = -1;
+  for (let i = 0; i < world.n; i++) { if (!B.vis[i]) continue; const d = (B.sx[i] - mx) ** 2 + (B.sy[i] - my) ** 2; if (d < best) { best = d; bi = i; } }
+  selected = bi;
+}
+
+/* ── naming, saving, loading ────────────────────────────────────────────
+   A world is its rules (CFG), its clock (step, k) and ψ. Geometry is regenerated from the seed, so that is all that is
+   stored, at full 64-bit precision: a loaded world continues exactly as the saved one would have. */
+const toB64 = f64 => { const u = new Uint8Array(f64.buffer, f64.byteOffset, f64.byteLength); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+const fromB64 = str => new Float64Array(Uint8Array.from(atob(str), c => c.charCodeAt(0)).buffer);
+function packWorld(name) {
+  const w = world;
+  return { format: 'eigenworld', version: 1, name, saved: new Date().toISOString(), seed: 42, n: w.n, step: w.step, k: w.k, cfg: { ...CFG },
+           view: { view: UI.view, lens: UI.lens, show: [...UI.show], yaw: cam.yaw, pitch: cam.pitch, zoom: cam.zoom, px: cam.px, py: cam.py, spin: cam.spin },
+           psiHist: [...w.psiHist], pr: toB64(w.pr), pi: toB64(w.pi) };
+}
+const RULES = { double: [false, true], shim: ['cross', 'none'], hop: ['octo', 'none'], hopOn: Object.keys(HOP_SOURCE), table: Object.keys(TABLES), pairing: ['bilinear', 'conj'],
+  home: ['altitude', 'self', 'none'], tide: [false, true], sky: ['drained', 'free'], size: [1, 2, 3, 4, 5], feed: [false, true], cap: CAPS, simd: [false, true], reach: REACHES, sphere: [true] };
+function unpackWorld(o) {
+  if (!o || o.format !== 'eigenworld' || !o.cfg || typeof o.pr !== 'string' || typeof o.pi !== 'string') throw new Error('not an eigenworld file');
+  const before = { ...CFG };
+  try {
+    for (const [key, allowed] of Object.entries(RULES)) if (allowed.includes(o.cfg[key])) CFG[key] = o.cfg[key];
+    const w = seedFromIsland(42), pr = fromB64(o.pr), pi = fromB64(o.pi);
+    if (w.n !== o.n || pr.length !== w.n * 7 || pi.length !== w.n * 7 || !pr.every(Number.isFinite) || !pi.every(Number.isFinite)) throw new Error('state does not fit this world');
+    w.pr.set(pr); w.pi.set(pi); w.step = o.step | 0; w.k = o.k | 0;
+    w.sea = CFG.tide ? TIDE_AMP * Math.sin(2 * Math.PI * Math.max(0, w.step - 1) / TIDE_PERIOD) : 0;
+    useTable(CFG.table); readState(w);
+    w.psiHist = Array.isArray(o.psiHist) ? o.psiHist.slice(-400).map(Number) : [];
+    world = w;
+  } catch (e) { Object.assign(CFG, before); useTable(CFG.table); throw e; }
+  const v = o.view || {}, num = (x, lo, hi, d) => Number.isFinite(x) ? clamp(x, lo, hi) : d;
+  UI.view = num(v.view, 0, 3, 0) | 0; UI.lens = num(v.lens, 0, 3, 0) | 0; if (Array.isArray(v.show)) UI.show = [0, 1, 2, 3].map(i => v.show[i] !== false);
+  cam.yaw = num(v.yaw, -1e6, 1e6, cam.yaw); cam.pitch = num(v.pitch, 0.12, 1.5, cam.pitch); cam.zoom = num(v.zoom, 0.3, 6, 1); cam.px = num(v.px, -1e4, 1e4, 0); cam.py = num(v.py, -1e4, 1e4, 0); cam.spin = v.spin !== false;
+  UI.name = String(o.name || 'untitled').slice(0, 40);
+  Bf = null; selected = -1; accum = 0; tickAlpha = 0; stats.step = -1; SEC.step = -1; layoutGlyph(); glyphTable = tableName; dirty = true; sendLoad(); sync();
+}
+/* browser storage (IndexedDB). Some local-file contexts refuse it, or forget it; export is the dependable copy. */
+function store(mode, op) {
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('eigenworld', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('worlds', { keyPath: 'name' });
+    rq.onerror = () => rej(rq.error);
+    rq.onsuccess = () => { const db = rq.result, tx = db.transaction('worlds', mode), r = op(tx.objectStore('worlds'));
+      tx.oncomplete = () => { db.close(); res(r.result); }; tx.onerror = tx.onabort = () => { db.close(); rej(tx.error); }; };
+  });
+}
+const say = t => { document.getElementById('wMsg').textContent = t; };
+const worldName = () => { const t = document.getElementById('wName').value.trim().slice(0, 40); if (t) UI.name = t; return UI.name; };
+async function listWorlds() {
+  const list = document.getElementById('wList'); list.textContent = '';
+  let all; try { all = await store('readonly', s => s.getAll()); } catch (e) { say('Browser storage is not available here. Use export file.'); return; }
+  all.sort((a, b) => String(b.saved).localeCompare(String(a.saved)));
+  for (const o of all) {
+    const row = document.createElement('div'); row.className = 'item';
+    const label = document.createElement('span'), meta = document.createElement('small');
+    label.textContent = o.name; meta.textContent = new Date(o.saved).toLocaleString() + ' · ' + o.n + ' cells · step ' + o.step; label.appendChild(meta);
+    const btn = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; return b; };
+    const del = btn('delete', async () => { if (del.textContent !== 'sure?') { del.textContent = 'sure?'; return; } await store('readwrite', s => s.delete(o.name)); listWorlds(); });
+    row.append(label, btn('load', () => { try { unpackWorld(o); document.getElementById('wName').value = UI.name; say('Loaded “' + UI.name + '”.'); } catch (e) { say('Could not load: ' + e.message); } }), del);
+    list.appendChild(row);
+  }
+}
+let armed = '';                                                 /* overwriting a saved name takes a second tap */
+document.getElementById('wSave').onclick = async () => {
+  const name = worldName();
+  try {
+    const old = await store('readonly', s => s.get(name));
+    if (old && armed !== name) { armed = name; say('“' + name + '” exists. Tap save again to replace it.'); return; }
+    armed = ''; await store('readwrite', s => s.put(packWorld(name))); say('Saved “' + name + '” in this browser.'); listWorlds(); dirty = true;
+  } catch (e) { say('Browser storage refused (' + (e && e.name || 'error') + '). Use export file.'); }
+};
+document.getElementById('wExport').onclick = () => {
+  const name = worldName(), a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(packWorld(name))], { type: 'application/json' }));
+  a.href = url; a.download = (name.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim() || 'world') + '.eigenworld.json'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000); say('Exported ' + a.download + '. Look in your downloads.'); dirty = true;
+};
+document.getElementById('wImport').onclick = () => document.getElementById('wFile').click();
+document.getElementById('wFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { if (f.size > 2e7) throw new Error('file too large'); unpackWorld(JSON.parse(await f.text())); document.getElementById('wName').value = UI.name; say('Loaded “' + UI.name + '”.'); }
+  catch (err) { say('Could not load: ' + err.message); }
+};
+function toggleWorlds(open) {
+  const p = document.getElementById('worlds'); p.hidden = open === undefined ? !p.hidden : !open;
+  if (!p.hidden) { document.getElementById('wName').value = UI.name === 'untitled' ? '' : UI.name; armed = ''; say(''); listWorlds(); }
+  dirty = true;
+}
+document.getElementById('wClose').onclick = () => toggleWorlds(false);
+
+/* ── buttons & keys ─────────────────────────────────────────────────────── */
+const $ = id => document.getElementById(id);
+const MAT_BUTTONS = ['bStone', 'bSand', 'bWater', 'bAir'];
+function sync() {
+  $('bInfo').classList.toggle('on', UI.info);
+  $('bDraw').textContent = 'draw: ' + (gpuOn() ? 'gpu' : '2d'); $('bDraw').classList.toggle('on', !UI.gpu);
+  $('bReach').textContent = CFG.reach < 1 ? 'reach: bonds' : 'reach ' + CFG.reach + 'σ'; $('bReach').classList.toggle('on', CFG.reach !== 3);
+  $('bKernel').textContent = 'kernel: ' + (CFG.simd && PAIR_MODULE ? 'simd' : 'js'); $('bKernel').classList.toggle('on', !CFG.simd);
+  $('bThread').textContent = threaded() ? '2 threads' : ENG.worker ? 'starting…' : '1 thread'; $('bThread').classList.toggle('on', !ENG.worker);
+  $('bPause').textContent = paused ? '▶ play' : '⏸ pause'; $('bPause').classList.toggle('on', paused);
+  $('bView').textContent = 'view: ' + VIEW_NAMES[UI.view]; $('bLens').textContent = 'lens: ' + LENS_NAMES[UI.lens];
+  $('bWeb').classList.toggle('on', UI.web); $('bGlyph').classList.toggle('on', UI.glyph); $('bPanel').classList.toggle('on', UI.panels);
+  $('bSpin').classList.toggle('on', cam.spin); $('bHelp').classList.toggle('on', UI.help);
+  $('bSpeed').textContent = 'speed ' + (RATES[rateIdx] ? RATES[rateIdx] + '/s' : 'max');
+  $('bDouble').textContent = CFG.double ? 'Y×2 (Y²)' : 'Y×1'; $('bDouble').classList.toggle('on', CFG.double);
+  $('bTable').textContent = 'table: ' + CFG.table; $('bTable').classList.toggle('on', CFG.table !== 'faithful');
+  $('bCap').textContent = 'cap: ' + (CFG.cap === 1 || CFG.cap === 2 ? CFG.cap.toFixed(1) : CFG.cap); $('bCap').classList.toggle('on', CFG.cap !== 1);
+  $('bFeed').classList.toggle('on', CFG.feed); $('bWSpin').classList.toggle('on', UI.waterSpin);
+  $('bWire').classList.toggle('on', UI.wire); $('bPoles').classList.toggle('on', UI.poles);
+  MAT_BUTTONS.forEach((id, m) => { $(id).classList.toggle('on', UI.show[m]); $(id).style.opacity = UI.show[m] ? 1 : 0.45; })
+  $('bHopOn').textContent = 'carry: ' + CFG.hopOn; $('bHopOn').classList.toggle('on', CFG.hopOn !== 'transient');
+  $('bPair').textContent = CFG.pairing; $('bPair').classList.toggle('on', CFG.pairing !== 'bilinear');
+  $('bAlt').textContent = 'home: ' + CFG.home; $('bAlt').classList.toggle('on', CFG.home !== 'altitude'); $('bTide').classList.toggle('on', CFG.tide);
+  $('bSky').textContent = 'sky: ' + CFG.sky; $('bSky').classList.toggle('on', CFG.sky !== 'drained');
+  $('bSize').textContent = 'sea ×' + CFG.size; $('bSize').classList.toggle('on', CFG.size > 1);
+  $('bCouple').textContent = 'hop: ' + (CFG.hop === 'octo' ? 'octo' : 'gauss'); $('bCouple').classList.toggle('on', CFG.hop !== 'octo');
+}
+const act = {
+  pause: () => { paused = !paused; }, view: () => { UI.view = (UI.view + 1) % VIEW_NAMES.length; }, lens: () => { UI.lens = (UI.lens + 1) % 4; },
+  web: () => { UI.web = !UI.web; }, glyph: () => { UI.glyph = !UI.glyph; }, panel: () => { UI.panels = !UI.panels; }, spin: () => { cam.spin = !cam.spin; },
+  speed: () => { rateIdx = (rateIdx + 1) % RATES.length; },
+  double: () => { CFG.double = !CFG.double; },
+  table: () => { const o = Object.keys(TABLES); CFG.table = o[(o.indexOf(CFG.table) + 1) % o.length]; useTable(CFG.table); layoutGlyph(); glyphTable = tableName;          /* relabel the Fano glyph at once, even when paused */
+    world.curStale = true; stats.step = -1; },
+  hopon: () => { const o = Object.keys(HOP_SOURCE); CFG.hopOn = o[(o.indexOf(CFG.hopOn) + 1) % o.length]; },
+  pair: () => { CFG.pairing = CFG.pairing === 'bilinear' ? 'conj' : 'bilinear'; },
+  cap: () => { CFG.cap = CAPS[(CAPS.indexOf(CFG.cap) + 1) % CAPS.length]; },
+  feed: () => { CFG.feed = !CFG.feed; },
+  worlds: () => toggleWorlds(), info: () => { UI.info = !UI.info; }, draw: () => { UI.gpu = !UI.gpu; },
+  reach: () => { CFG.reach = REACHES[(REACHES.indexOf(CFG.reach) + 1) % REACHES.length]; act.reset(); },
+  kernel: () => { CFG.simd = !CFG.simd; }, thread: () => { if (ENG.worker) stopWorker(false); else startWorker(); }, wspin: () => { UI.waterSpin = !UI.waterSpin; },
+  wire: () => { UI.wire = !UI.wire; }, poles: () => { UI.poles = !UI.poles; },
+  stone: () => { UI.show[0] = !UI.show[0]; }, sand: () => { UI.show[1] = !UI.show[1]; }, water: () => { UI.show[2] = !UI.show[2]; }, air: () => { UI.show[3] = !UI.show[3]; },
+  alt: () => { const o = ['altitude', 'self', 'none']; CFG.home = o[(o.indexOf(CFG.home) + 1) % 3]; }, tide: () => { CFG.tide = !CFG.tide; },
+  sky: () => { CFG.sky = CFG.sky === 'drained' ? 'free' : 'drained'; },
+  size: () => { CFG.size = CFG.size % 5 + 1; act.reset(); },                                   /* live: stepWorld reads CFG every tick */
+  couple: () => { const g = CFG.hop === 'octo'; CFG.hop = g ? 'none' : 'octo'; CFG.shim = g ? 'none' : 'cross'; },   /* octonion hop+cross  ⇄  plain Gaussian-gated averaging */ help: () => { UI.help = !UI.help; },
+  reset: () => { world = seedFromIsland(42); Bf = null; selected = -1; accum = 0; simCount = 0; tickAlpha = 0; stats.step = -1; sendLoad(); }
+};
+[['bPause', 'pause'], ['bView', 'view'], ['bLens', 'lens'], ['bWeb', 'web'], ['bGlyph', 'glyph'], ['bPanel', 'panel'], ['bSpin', 'spin'], ['bSpeed', 'speed'], ['bDouble', 'double'], ['bCouple', 'couple'], ['bTable', 'table'], ['bHopOn', 'hopon'], ['bPair', 'pair'], ['bAlt', 'alt'], ['bTide', 'tide'], ['bSky', 'sky'], ['bSize', 'size'], ['bCap', 'cap'], ['bFeed', 'feed'], ['bWSpin', 'wspin'], ['bWire', 'wire'], ['bPoles', 'poles'], ['bStone', 'stone'], ['bSand', 'sand'], ['bWater', 'water'], ['bAir', 'air'], ['bReach', 'reach'], ['bKernel', 'kernel'], ['bThread', 'thread'], ['bWorlds', 'worlds'], ['bInfo', 'info'], ['bDraw', 'draw'], ['bReset', 'reset'], ['bHelp', 'help']]
+  .forEach(([id, k]) => $(id).addEventListener('click', () => { act[k](); sync(); }));
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;                    /* typing a world name */
+  if (e.key.toLowerCase() === 'i') { act.info(); sync(); }
+  const m = { ' ': 'pause', v: 'view', c: 'lens', w: 'web', g: 'glyph', p: 'panel', s: 'spin', h: 'help', y: 'double', o: 'couple' }[e.key.toLowerCase()];
+  if (m) { act[m](); sync(); e.preventDefault(); }
+  if (e.key.toLowerCase() === 'r') { cam.zoom = 1; cam.px = cam.py = 0; cam.pitch = 0.92; }
+  if (e.key === 'ArrowLeft') cam.yaw -= 0.1; if (e.key === 'ArrowRight') cam.yaw += 0.1;
+  if (e.key === 'ArrowUp') cam.pitch = clamp(cam.pitch + 0.05, 0.12, 1.5); if (e.key === 'ArrowDown') cam.pitch = clamp(cam.pitch - 0.05, 0.12, 1.5);
+});
+startWorker(); sync(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
