@@ -4,12 +4,21 @@ Part mathematical research lab, musical/visual studio, and virtual pet.
 
 Epilepsy Warning: this code can produce flashing lights and strobing colors. 
 
+UPDATE: Version 1.3.0 is here! This update adds more fine-tune control over the sounds, rhythms, and mathematical clock/cycles, as well as a UI update that overcomes some of the flaws of the original UI, but still needs work.
+
+Now go make some fun little dudes!
+
+Hoping to provide more updates soon :)
+
 # Y323
 This matrix was discovered in June of 2025. What's here is intended for research, development, and further exploration. I have done what I can with what I have, for now, while the scope of the work expands vastly far beyond my singular limitations. 
 
 Y323 and its extended mathematical territory constitutes a lot of things, but here it is presented as a geometric, Lean-verified, dynamical systems approach to machine learning and data modeling. It can be viewed from many perspectives.
 
-Among other things, this discrete algebraic skeleton shows that the neutrinos have an inverted hierarchy with a single massless neutrino. Based on near-future physical measurements, we'll see soon enough whether this prediction holds. Studying the full picture the math presents leaves little doubt, and the Lean code in the other repository is a good place to start.  
+[Update:
+Recently I have been more deeply exploring the matrix as the unique algebraic instantiation of fano plane geometry. May upload math scraps when I can, but hope to offer the complete picture within a month or too, and at the very latest still within the year.] 
+
+Among other things, this discrete algebraic skeleton shows that the neutrinos have an inverted hierarchy with a single massless neutrino. Based on near-future physical measurements, we'll see soon enough whether this prediction holds. Studying the full picture the math presents leaves little doubt, and the Lean code in the other repository is a good place to start. And, while less understood than the neutrinos, the matrix structure also predicts new particles at the 68TeV scale, within range of future colliders. Exciting times.
 
 Beyond abstraction or analogies, the central, overarching aim would be the Crystal Atlas project and the Asimyth game proposal detailed within it. 
 
