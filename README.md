@@ -1,10 +1,12 @@
-RecognitionEngine_v1.0.0.html code demonstrates one way to use Y323. Move your cursor to feed the system and see what different patterns emerge depending on how you interact with it.
+[Epilepsy Warning]: this code can produce flashing lights and strobing colors. 
+
+Update: RecognitionEngine v1.4.1 with an example organism Mnemosyne.json
+
+(A bug I couldn't squash: currently, on my phone, "run in the background" only works well for the Strata flavor, and the other flavors cut out. This is due to the different ways each flavor uses sound.)
+
+RecognitionEngine demonstrates one way to use Y323. Move your cursor to feed the system and see what different patterns emerge depending on how you interact with it.
 
 Part mathematical research lab, musical/visual studio, and virtual pet.
-
-Epilepsy Warning: this code can produce flashing lights and strobing colors. 
-
-UPDATE: Version 1.3.0 is here! This update adds more fine-tune control over the sounds, rhythms, and mathematical clock/cycles, as well as a UI update that overcomes some of the flaws of the original UI, but still needs work.
 
 Now go make some fun little dudes!
 
